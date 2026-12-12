@@ -1,3 +1,17 @@
+dtk-gpui (0.2.1) unstable; urgency=medium
+
+  * Tray: new Linux StatusNotifierItem + dbusmenu integration (feature-gated
+    dtk-gpui/tray), ported from ely; TrayIcon/TrayItem/TrayLook API, D-Bus
+    work kept off the GPUI main thread, picks delivered back to GPUI;
+    macOS/Windows backends not ported yet.
+  * Webview: take over WebKitGTK run-file-chooser to avoid the system GTK3
+    crash on mime-type filters (file inputs with accept); the replacement
+    chooser sets no filters and answers the request on open/cancel/close.
+  * Tests: SNI round-trip against a private session bus and a stub
+    StatusNotifierWatcher; GPUI callback integration test for tray picks.
+
+ -- re2zero <yangwu@uniontech.com>  Sun, 13 Dec 2026 00:29:52 +0800
+
 dtk-gpui (0.2.0) unstable; urgency=medium
 
   * Webview: new web-hosting subsystem (feature-gated dtk-gpui/webview) —

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["theme", "icons", "widgets", "gallery", "webview", "tray"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
