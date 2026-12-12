@@ -29,13 +29,48 @@
 //!   Window（真实 DTK 为 80% 模糊底，blur 明确后置）。
 //! - **DInputDialog**（dinputdialog.cpp）：DDialog + `addSpacing(10)` + DLineEdit
 //!   内容 + 取消/确定两钮（均 Normal，默认按钮下标 1）。
+//! - **MessageBox（T10；DTK `DMessageBox` 即 `typedef QMessageBox`）**：
+//!   QMessageBox + DStyle 呈现，无 DTK 专属覆写（dstyle.cpp 不含 QMessageBox/
+//!   QDialogButtonBox 分支）。真值 = T10 DTK 6.7.47 oracle（真机 5 组合 grab）
+//!   + qmessagebox.cpp/qdialogbuttonbox.cpp/qplatformdialoghelper.cpp：
+//!   无内嵌标题栏（标题走 WM 窗管）、窗边距 8、图标 32（PM_MessageBoxIconSize，
+//!   SP_MessageBox* → DIconTheme）、图标→文本 17（5+7+5）、无图标缩进 20、
+//!   网格间距 5、informative 上下边距 7（`setContentsMargins(0,7,0,7)`）、
+//!   文本 16px 普通字重 **左对齐**（DDialog 为 Medium 居中）、正文色 plain
+//!   WindowText（DDialog 为 BrightText α.9/.7）。按钮行 = QDialogButtonBox
+//!   KdeLayout（Linux 缺省策略）角色序 + SH_MessageBox_CenterButtons=true
+//!   → **内容自适应宽 + 居中**（DDialog 为等分 + DVerticalLine 分割）、
+//!   5px 间隙、高 36；标准按钮前置 ✓/× 字形（SP_DialogOk/Yes/Cancel/No
+//!   图标呈现，oracle ASCII 采样 ≈6×7/1.2px 细笔画、文本色 α≈.45）；
+//!   角色映射见 [`StandardButton::role_rank`]，同角色保持插入序
+//!   （Abort|Retry|Ignore → Retry,Ignore,Abort oracle 实证）。
+//! - **ContentDialog（T15；ExWidgets `ExContentDialog` → WinUI 3 ContentDialog
+//!   语义直译）**：非 Qt/DTK 类，真值 = 参照克隆 excontentdialog.cpp 源码常量
+//!   + **真件探针**（源文件直编 moc 编译 + DTK6 平台亮暗双跑 grab，
+//!   /tmp/probe-cdialog/）。卡面 8 圆角 16 内距（上/左/右）、标题 20px
+//!   DemiBold（QLabel fm 高 29 → 行高 1.45）、内容 14px（fm 21/行 → 1.5）、
+//!   标题→内容 12、内容→按钮区 16（属顶部色带）、按钮行自带 16 上下边距、
+//!   按钮间距 8、min 宽 120（**高 = 平台缺省 36，kButtonHeight=32 声明未用**）。
+//!   **按钮行 [Close][Secondary][Primary] 居中**——头注释「右对齐」与代码
+//!   双 addStretch 不符，探针实证左右留白各 20px，以代码为准。
+//!   双区底色：内容区 = Base（light #ffffff / dark #282828）、按钮带 =
+//!   Window（#f8f8f8/#252525）；描边 1px 黑 α15 / 白 α20（probe blend
+//!   #f0f0f0/#393939 逐位）；阴影 4 层（expand i×1.5、y 偏移 +1、α light
+//!   3/5/7/9 dark 6/10/14/18、r=8+expand）。字色 = WindowText α0.70
+//!   （#4d4d4d/#bebebe，DTK 惯例）。卡宽钳 [320,548]（kDialogPreferWidth
+//!   480 声明未用——Qt 端由 sizeHint 内容驱动，声明式取 480 缺省）。
+//!   ESC → result None（keyPressEvent 覆写，等价 reject）；默认按钮 =
+//!   accent 属性 + setFocus（**accent 在 ExWidgets 库内无消费者**——QSS
+//!   全库检索为零，本 crate 映射 DTK `PushButton::suggest`，a11y 落
+//!   DefaultButton）。Enter 触发默认按钮属 QDialog 基类语义，与
+//!   DDialog/MessageBox 口径一致留给宿主/模态层。
 
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     canvas, div, point, px, relative, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight,
-    IntoElement, PathBuilder, Pixels, RenderOnce, SharedString, TextAlign, Window,
+    IntoElement, KeyDownEvent, PathBuilder, Pixels, RenderOnce, SharedString, TextAlign, Window,
 };
 
 use gpui_kit::component::input::InputState;
@@ -46,7 +81,7 @@ use theme::state::SizeMode;
 use theme::ActiveDtkTheme;
 
 use crate::a11y::{self, A11yExt as _};
-use crate::buttons::{child_id, frame_radius_for, PushButton};
+use crate::buttons::{child_id, frame_radius_for, ButtonGlyph, PushButton};
 use crate::inputs::{line_edit_height_for, line_edit_with};
 
 // ---------------------------------------------------------------------------
@@ -1082,6 +1117,973 @@ impl RenderOnce for InputDialog {
 }
 
 // ---------------------------------------------------------------------------
+// MessageBox（DMessageBox = QMessageBox + DStyle，T10）
+// ---------------------------------------------------------------------------
+
+/// QMessageBox 窗口内容边距（oracle：icon/buttonBox 距窗缘 8）。
+pub const MESSAGE_BOX_MARGIN: f64 = 8.0;
+/// 图标尺寸（QCommonStyle `PM_MessageBoxIconSize` = 32；DStyle 未覆写）。
+pub const MESSAGE_BOX_ICON_SIZE: f64 = 32.0;
+/// 图标列 → 文本列间距（grid spacing 5 + indentSpacer 7 + spacing 5；
+/// oracle：icon 8..40 → 文本 x 57）。
+pub const MESSAGE_BOX_ICON_TEXT_GAP: f64 = 17.0;
+/// 无图标时文本缩进（indentSpacer 15 + spacing 5；oracle：文本 x 28）。
+pub const MESSAGE_BOX_NOICON_TEXT_INDENT: f64 = 20.0;
+/// 网格间距（oracle：main→informative 37-32=5、informative→box 80-75=5）。
+pub const MESSAGE_BOX_GRID_SPACING: f64 = 5.0;
+/// informative 文本上下边距（qmessagebox.cpp `setContentsMargins(0,7,0,7)`）。
+pub const MESSAGE_BOX_INFO_MARGINS_V: f64 = 7.0;
+/// 按钮行间距（QDialogButtonBox 按钮 5px；oracle：Yes 右缘 76 → No 左缘 81）。
+pub const MESSAGE_BOX_BUTTON_SPACING: f64 = 5.0;
+
+/// 主文本/正文块 → 按钮行的间距（T10 oracle 实测）。
+///
+/// 有 informative 时 = 网格间距 5；否则 QGridLayout 空跨行（图标 span 2 行）
+/// 残留：带图标 13、无图标 10。
+pub fn message_box_buttons_gap(has_icon: bool, has_informative: bool) -> f64 {
+    if has_informative {
+        MESSAGE_BOX_GRID_SPACING
+    } else if has_icon {
+        13.0
+    } else {
+        10.0
+    }
+}
+
+/// `QMessageBox::Icon` 图标级别。渲染为 DTK bloom 主题 dialog-* 图标
+/// （`QMessageBoxPrivate::standardIcon` 走 `SP_MessageBox*` → DIconTheme），
+/// 尺寸 [`MESSAGE_BOX_ICON_SIZE`]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MessageBoxIcon {
+    /// `NoIcon`：不显示图标列（文本缩进改用
+    /// [`MESSAGE_BOX_NOICON_TEXT_INDENT`]）。
+    #[default]
+    None,
+    /// `SP_MessageBoxInformation` → `dialog-information`。
+    Information,
+    /// `SP_MessageBoxQuestion` → `dialog-question`。
+    Question,
+    /// `SP_MessageBoxWarning` → `dialog-warning`。
+    Warning,
+    /// `SP_MessageBoxCritical` → `dialog-error`。
+    Critical,
+}
+
+impl MessageBoxIcon {
+    /// icons crate 资产名（`DtkIcon::from_theme`）。
+    pub fn theme_name(self) -> Option<&'static str> {
+        match self {
+            MessageBoxIcon::None => None,
+            MessageBoxIcon::Information => Some("dialog-information"),
+            MessageBoxIcon::Question => Some("dialog-question"),
+            MessageBoxIcon::Warning => Some("dialog-warning"),
+            MessageBoxIcon::Critical => Some("dialog-error"),
+        }
+    }
+}
+
+/// `QMessageBox::StandardButton` 标准按钮（qmessagebox.h 枚举）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StandardButton {
+    Ok,
+    Save,
+    SaveAll,
+    Open,
+    Yes,
+    YesToAll,
+    No,
+    NoToAll,
+    Abort,
+    Retry,
+    Ignore,
+    Close,
+    Cancel,
+    Discard,
+    Help,
+    Apply,
+    Reset,
+    RestoreDefaults,
+}
+
+impl StandardButton {
+    /// 全部标准按钮的 i18n key（位值升序 = qmessagebox.h 枚举序；i18n 全量
+    /// 存在性检查用，key 与 [`StandardButton::text_key`] 一致）。
+    pub const ALL_TEXT_KEYS: [&'static str; 18] = [
+        "dtk.messagebox.ok",
+        "dtk.messagebox.save",
+        "dtk.messagebox.save_all",
+        "dtk.messagebox.open",
+        "dtk.messagebox.yes",
+        "dtk.messagebox.yes_to_all",
+        "dtk.messagebox.no",
+        "dtk.messagebox.no_to_all",
+        "dtk.messagebox.abort",
+        "dtk.messagebox.retry",
+        "dtk.messagebox.ignore",
+        "dtk.messagebox.close",
+        "dtk.messagebox.cancel",
+        "dtk.messagebox.discard",
+        "dtk.messagebox.help",
+        "dtk.messagebox.apply",
+        "dtk.messagebox.reset",
+        "dtk.messagebox.restore_defaults",
+    ];
+
+    /// Qt 位值（qmessagebox.h `enum StandardButton`，位值照抄）。
+    pub const fn value(self) -> u32 {
+        match self {
+            StandardButton::Ok => 0x0000_0400,
+            StandardButton::Save => 0x0000_0800,
+            StandardButton::SaveAll => 0x0000_1000,
+            StandardButton::Open => 0x0000_2000,
+            StandardButton::Yes => 0x0000_4000,
+            StandardButton::YesToAll => 0x0000_8000,
+            StandardButton::No => 0x0001_0000,
+            StandardButton::NoToAll => 0x0002_0000,
+            StandardButton::Abort => 0x0004_0000,
+            StandardButton::Retry => 0x0008_0000,
+            StandardButton::Ignore => 0x0010_0000,
+            StandardButton::Close => 0x0020_0000,
+            StandardButton::Cancel => 0x0040_0000,
+            StandardButton::Discard => 0x0080_0000,
+            StandardButton::Help => 0x0100_0000,
+            StandardButton::Apply => 0x0200_0000,
+            StandardButton::Reset => 0x0400_0000,
+            StandardButton::RestoreDefaults => 0x0800_0000,
+        }
+    }
+
+    /// 按钮文本 i18n key（`widgets::i18n::t`；zh-CN 基线 = Qt 5.15 zh_CN
+    /// 标准对话框译文）。
+    pub fn text_key(self) -> &'static str {
+        match self {
+            StandardButton::Ok => "dtk.messagebox.ok",
+            StandardButton::Save => "dtk.messagebox.save",
+            StandardButton::SaveAll => "dtk.messagebox.save_all",
+            StandardButton::Open => "dtk.messagebox.open",
+            StandardButton::Yes => "dtk.messagebox.yes",
+            StandardButton::YesToAll => "dtk.messagebox.yes_to_all",
+            StandardButton::No => "dtk.messagebox.no",
+            StandardButton::NoToAll => "dtk.messagebox.no_to_all",
+            StandardButton::Abort => "dtk.messagebox.abort",
+            StandardButton::Retry => "dtk.messagebox.retry",
+            StandardButton::Ignore => "dtk.messagebox.ignore",
+            StandardButton::Close => "dtk.messagebox.close",
+            StandardButton::Cancel => "dtk.messagebox.cancel",
+            StandardButton::Discard => "dtk.messagebox.discard",
+            StandardButton::Help => "dtk.messagebox.help",
+            StandardButton::Apply => "dtk.messagebox.apply",
+            StandardButton::Reset => "dtk.messagebox.reset",
+            StandardButton::RestoreDefaults => "dtk.messagebox.restore_defaults",
+        }
+    }
+
+    /// QDialogButtonBox KdeLayout（Linux 缺省策略，水平）的角色序
+    /// （qplatformdialoghelper.cpp `buttonRoleLayouts`）：
+    /// Help(0), Reset(1), [Stretch], Yes(2), No(3), Action(4), Accept(5),
+    /// Alternate(6), Apply(7), Destructive(8), Reject(9)。标准按钮角色映射
+    /// （`QPlatformDialogHelper::buttonRole`）：Ok/Save/SaveAll/Open/Retry/
+    /// Ignore=Accept、Yes/YesToAll=Yes、No/NoToAll=No、Cancel/Close/Abort=
+    /// Reject、Discard=Destructive、Help/Apply/Reset 各自角色（标准按钮不含
+    /// Action/Alternate）。
+    pub fn role_rank(self) -> u8 {
+        match self {
+            StandardButton::Help => 0,
+            StandardButton::Reset | StandardButton::RestoreDefaults => 1,
+            StandardButton::Yes | StandardButton::YesToAll => 2,
+            StandardButton::No | StandardButton::NoToAll => 3,
+            StandardButton::Ok
+            | StandardButton::Save
+            | StandardButton::SaveAll
+            | StandardButton::Open
+            | StandardButton::Retry
+            | StandardButton::Ignore => 5,
+            StandardButton::Apply => 7,
+            StandardButton::Discard => 8,
+            StandardButton::Cancel | StandardButton::Close | StandardButton::Abort => 9,
+        }
+    }
+
+    /// 前置字形（oracle：QDialogButtonBox 标准按钮图标呈现 Ok/Yes=✓、
+    /// Cancel/No=×；其余按钮的 SP_Dialog* 图标为文件类图标主题资产，
+    /// 本 crate 未打包，不显示）。
+    pub fn glyph(self) -> Option<ButtonGlyph> {
+        match self {
+            StandardButton::Ok | StandardButton::Yes => Some(ButtonGlyph::Check),
+            StandardButton::Cancel | StandardButton::No => Some(ButtonGlyph::Cross),
+            _ => None,
+        }
+    }
+}
+
+/// `QMessageBox::StandardButtons` 位组合（`|` 组合，位值见
+/// [`StandardButton::value`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct StandardButtons(u32);
+
+impl StandardButtons {
+    /// `NoButton`。
+    pub const EMPTY: Self = Self(0);
+    pub const OK: Self = Self(0x0000_0400);
+    pub const SAVE: Self = Self(0x0000_0800);
+    pub const SAVE_ALL: Self = Self(0x0000_1000);
+    pub const OPEN: Self = Self(0x0000_2000);
+    pub const YES: Self = Self(0x0000_4000);
+    pub const YES_TO_ALL: Self = Self(0x0000_8000);
+    pub const NO: Self = Self(0x0001_0000);
+    pub const NO_TO_ALL: Self = Self(0x0002_0000);
+    pub const ABORT: Self = Self(0x0004_0000);
+    pub const RETRY: Self = Self(0x0008_0000);
+    pub const IGNORE: Self = Self(0x0010_0000);
+    pub const CLOSE: Self = Self(0x0020_0000);
+    pub const CANCEL: Self = Self(0x0040_0000);
+    pub const DISCARD: Self = Self(0x0080_0000);
+    pub const HELP: Self = Self(0x0100_0000);
+    pub const APPLY: Self = Self(0x0200_0000);
+    pub const RESET: Self = Self(0x0400_0000);
+    pub const RESTORE_DEFAULTS: Self = Self(0x0800_0000);
+
+    /// 位值（Qt `StandardButtons` flag）。
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// 是否含某标准按钮。
+    pub const fn contains(self, button: StandardButton) -> bool {
+        self.0 & button.value() == button.value()
+    }
+
+    /// `setStandardButtons` 语义的合并。
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// 按位值升序展开（QDialogButtonBox 低位先插入；同序号在
+    /// [`message_box_button_order`] 中按角色稳定排序）。
+    pub fn iter(self) -> Vec<StandardButton> {
+        const ALL: [StandardButton; 18] = [
+            StandardButton::Ok,
+            StandardButton::Save,
+            StandardButton::SaveAll,
+            StandardButton::Open,
+            StandardButton::Yes,
+            StandardButton::YesToAll,
+            StandardButton::No,
+            StandardButton::NoToAll,
+            StandardButton::Abort,
+            StandardButton::Retry,
+            StandardButton::Ignore,
+            StandardButton::Close,
+            StandardButton::Cancel,
+            StandardButton::Discard,
+            StandardButton::Help,
+            StandardButton::Apply,
+            StandardButton::Reset,
+            StandardButton::RestoreDefaults,
+        ];
+        ALL.into_iter()
+            .filter(|b| self.contains(*b))
+            .collect()
+    }
+}
+
+impl std::ops::BitOr for StandardButtons {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl From<StandardButton> for StandardButtons {
+    fn from(button: StandardButton) -> Self {
+        Self(button.value())
+    }
+}
+
+/// 按钮行顺序：KdeLayout 角色的**稳定**排序（同角色保持插入序——oracle：
+/// Abort|Retry|Ignore 渲染为 Retry, Ignore, Abort）。
+pub fn message_box_button_order(
+    buttons: impl IntoIterator<Item = StandardButton>,
+) -> Vec<StandardButton> {
+    let mut out: Vec<_> = buttons.into_iter().collect();
+    out.sort_by_key(|b| b.role_rank());
+    out
+}
+
+/// `QMessageBox`（DTK `DMessageBox` 即 `typedef QMessageBox`）+ DStyle：
+/// 标准按钮组合的消息框卡面（[`Dialog`]/DDialog 之上的组合件，T10）。
+///
+/// 与 DDialog 的呈现差异（均为 T10 oracle 真值，见模块文档）：无内嵌
+/// 标题栏、文本左对齐普通字重、按钮内容自适应宽 + 居中 + 5px 间隙无分割线、
+/// 标准按钮带 ✓/× 前置字形。**注意**：`title()` 是 QMessageBox 构造函数的
+/// 窗口标题语义——真实 DTK 中显示在 WM 窗管标题栏（M4 顶窗范围），本卡面
+/// 不绘制，仅作 a11y 可访问名。
+///
+/// ```ignore
+/// MessageBox::new("mb-save")
+///     .icon(MessageBoxIcon::Question)
+///     .title("提示")
+///     .text("是否保存当前文档？")
+///     .informative_text("关闭后将丢失未保存的修改。")
+///     .buttons(StandardButtons::OK | StandardButtons::CANCEL)
+///     .on_click(|button, _, cx| { /* ... */ })
+/// ```
+#[derive(Clone, gpui_kit::IntoElement)]
+pub struct MessageBox {
+    id: ElementId,
+    icon: MessageBoxIcon,
+    title: Option<SharedString>,
+    text: Option<SharedString>,
+    informative_text: Option<SharedString>,
+    buttons: Vec<StandardButton>,
+    default_button: Option<StandardButton>,
+    width: Option<f64>,
+    on_click: Option<Rc<dyn Fn(StandardButton, &ClickEvent, &mut Window, &mut App)>>,
+}
+
+impl MessageBox {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            icon: MessageBoxIcon::None,
+            title: None,
+            text: None,
+            informative_text: None,
+            buttons: Vec::new(),
+            default_button: None,
+            width: None,
+            on_click: None,
+        }
+    }
+
+    /// 图标级别（缺省 `NoIcon`）。
+    pub fn icon(mut self, icon: MessageBoxIcon) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// 窗口标题（QMessageBox 构造第二参）：**不画在卡面**（WM 窗管范围），
+    /// 仅作卡面 a11y 可访问名。
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// 主文本（qmessagebox `setText`；16px 普通字重，左对齐）。
+    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// 补充说明（`setInformativeText`；上下 7px 边距，左上对齐）。
+    pub fn informative_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.informative_text = Some(text.into());
+        self
+    }
+
+    /// 标准按钮组合（`setStandardButtons`）。
+    pub fn buttons(mut self, buttons: StandardButtons) -> Self {
+        self.buttons = buttons.iter();
+        self
+    }
+
+    /// 默认按钮（`setDefaultButton`）：DStyle 下无视觉差异
+    /// （PM_ButtonDefaultIndicator=0），供宿主做回车路由查询。
+    pub fn default_button(mut self, button: StandardButton) -> Self {
+        self.default_button = Some(button);
+        self
+    }
+
+    /// 卡面宽度（缺省内容自适应；QMessageBox 无 380 下限——oracle 最小 161）。
+    pub fn width(mut self, width: f64) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// 点击回调（`exec()` 后 `clickedButton()` 语义）：收到被点的标准按钮。
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(StandardButton, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for MessageBox {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.dtk_palette().clone();
+        let id = self.id.clone();
+        let has_icon = self.icon.theme_name().is_some();
+        let has_informative = self.informative_text.is_some();
+        // 对话框可访问名：标题 → 主文本 → 通用「对话框」。
+        let a11y_label = self
+            .title
+            .clone()
+            .or_else(|| self.text.clone())
+            .unwrap_or_else(|| a11y::label(a11y::KEY_DIALOG));
+        let a11y_id = a11y::id("dialog", &id.to_string());
+
+        // ---- 内容区：窗边距 8 + [图标 32][17][文本列] / [缩进 20][文本列]
+        let mut text_col = div().flex().flex_col().flex_1().min_w(px(0.));
+        if let Some(text) = self.text {
+            text_col = text_col.child(
+                div()
+                    .text_size(px(DIALOG_MESSAGE_FONT_SIZE as f32))
+                    .line_height(relative(DIALOG_TEXT_LINE_HEIGHT as f32))
+                    .text_color(p.window_text().to_hsla())
+                    .child(text),
+            );
+        }
+        if let Some(info) = self.informative_text {
+            text_col = text_col
+                .child(div().h(px(MESSAGE_BOX_GRID_SPACING as f32)))
+                .child(
+                    div()
+                        .pt(px(MESSAGE_BOX_INFO_MARGINS_V as f32))
+                        .pb(px(MESSAGE_BOX_INFO_MARGINS_V as f32))
+                        .text_size(px(DIALOG_MESSAGE_FONT_SIZE as f32))
+                        .line_height(relative(DIALOG_TEXT_LINE_HEIGHT as f32))
+                        .text_color(p.window_text().to_hsla())
+                        .child(info),
+                );
+        }
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .w_full()
+            .flex_shrink_0();
+        match self.icon.theme_name() {
+            Some(name) => {
+                row = row
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(DtkIcon::from_theme(name).size(px(MESSAGE_BOX_ICON_SIZE as f32))),
+                    )
+                    .child(div().w(px(MESSAGE_BOX_ICON_TEXT_GAP as f32)).flex_shrink_0());
+            }
+            None => {
+                row = row.child(
+                    div()
+                        .w(px(MESSAGE_BOX_NOICON_TEXT_INDENT as f32))
+                        .flex_shrink_0(),
+                );
+            }
+        }
+        row = row.child(text_col);
+
+        // ---- 按钮行：KdeLayout 角色序 + 内容自适应宽 + 居中 + 5px 间隙
+        // （SH_MessageBox_CenterButtons=true；高 36 = PushButton 缺省）。
+        let mut button_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(MESSAGE_BOX_BUTTON_SPACING as f32))
+            .w_full()
+            .flex_shrink_0();
+        for button in message_box_button_order(self.buttons.iter().copied()) {
+            let mut btn = PushButton::new(
+                child_id(&id, format!("button-{}", button.value())),
+                crate::i18n::t(button.text_key()),
+            );
+            if let Some(glyph) = button.glyph() {
+                btn = btn.glyph(glyph);
+            }
+            if let Some(cb) = self.on_click.clone() {
+                btn = btn.on_click(move |e, w, cx| cb(button, e, w, cx));
+            }
+            button_row = button_row.child(btn);
+        }
+
+        let mut card = div()
+            .id(id)
+            .a11y_role(a11y::Role::Dialog)
+            .a11y_id(a11y_id)
+            .a11y_label(a11y_label)
+            .flex()
+            .flex_col()
+            .rounded(px(DIALOG_BORDER_RADIUS as f32))
+            .overflow_hidden()
+            .bg(p.window().to_hsla())
+            .pt(px(MESSAGE_BOX_MARGIN as f32))
+            .px(px(MESSAGE_BOX_MARGIN as f32))
+            .pb(px(MESSAGE_BOX_MARGIN as f32))
+            .child(row);
+        if !self.buttons.is_empty() {
+            card = card
+                .child(div().h(px(message_box_buttons_gap(has_icon, has_informative) as f32)))
+                .child(button_row);
+        }
+        card
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ContentDialog（T15；ExWidgets ExContentDialog → WinUI 3 ContentDialog）
+// ---------------------------------------------------------------------------
+
+/// 卡面圆角（kCornerRadius）。
+pub const CONTENT_DIALOG_RADIUS: f64 = 8.0;
+/// 卡面内距：上/左/右（kPadding）；按钮行另有 16 上下边距。
+pub const CONTENT_DIALOG_PADDING: f64 = 16.0;
+/// 标题与内容的间距（kTitleContentGap；innerLayout addSpacing 无条件插入）。
+pub const CONTENT_DIALOG_TITLE_CONTENT_GAP: f64 = 12.0;
+/// 内容与按钮区的间距（kContentButtonGap；几何上属顶部 Base 色带——splitY
+/// 取按钮区 geometry 顶，探针实证）。
+pub const CONTENT_DIALOG_CONTENT_BUTTON_GAP: f64 = 16.0;
+/// 按钮行上下边距（m_buttonArea contentsMargins(0, kPadding, 0, kPadding)）。
+pub const CONTENT_DIALOG_BUTTON_MARGIN_V: f64 = 16.0;
+/// 按钮间距（kButtonSpacing）。
+pub const CONTENT_DIALOG_BUTTON_SPACING: f64 = 8.0;
+/// 按钮最小宽度（kButtonMinWidth；按钮高 = 平台缺省 36——kButtonHeight=32
+/// 在源码中声明未使用，探针 36 实证，本 crate 走 PushButton 缺省高）。
+pub const CONTENT_DIALOG_BUTTON_MIN_WIDTH: f64 = 120.0;
+/// 标题字号（kTitleFontPx，QFont::DemiBold）。
+pub const CONTENT_DIALOG_TITLE_FONT_SIZE: f64 = 20.0;
+/// 正文字号（kBodyFontPx）。
+pub const CONTENT_DIALOG_BODY_FONT_SIZE: f64 = 14.0;
+/// 标题行高：probe QLabel 高 29/20px（fm.height 1.45）。
+pub const CONTENT_DIALOG_TITLE_LINE_HEIGHT: f64 = 1.45;
+/// 正文行高：probe QLabel 两行 42/2 = 21/14px（fm.height 1.5）。
+pub const CONTENT_DIALOG_BODY_LINE_HEIGHT: f64 = 1.5;
+/// 阴影边距（kShadowMargin；Qt 端为 QDialog 外层布局边距——本组件阴影随
+/// 卡面直接绘制，仅作宽度钳制换算参考）。
+pub const CONTENT_DIALOG_SHADOW_MARGIN: f64 = 8.0;
+/// 卡面最小宽（kDialogMinWidth）。
+pub const CONTENT_DIALOG_MIN_WIDTH: f64 = 320.0;
+/// 卡面最大宽（kDialogMaxWidth）。
+pub const CONTENT_DIALOG_MAX_WIDTH: f64 = 548.0;
+/// 声明式缺省宽（kDialogPreferWidth；Qt 端声明未用、宽由 sizeHint 内容驱动，
+/// 声明式端无测量帧，取声明偏好值）。
+pub const CONTENT_DIALOG_DEFAULT_WIDTH: f64 = 480.0;
+
+/// 低对比描边：light 黑 α15 / dark 白 α20（dialogBorderColor；probe blend
+/// #f0f0f0 on 白 / #393939 on #282828 逐位）。
+pub fn content_dialog_border_color(dark: bool) -> DtkColor {
+    if dark {
+        DtkColor::rgba(1.0, 1.0, 1.0, 20.0 / 255.0)
+    } else {
+        DtkColor::rgba(0.0, 0.0, 0.0, 15.0 / 255.0)
+    }
+}
+
+/// 4 层卡面阴影（paintEvent layers=4）：expand = i×1.5（i=4..1 → 6/4.5/3/1.5）、
+/// y 偏移 +1、α light 3/5/7/9 dark 6/10/14/18、半径 8+expand（gpui 阴影跟随
+/// 元素 8 圆角）。Qt 逐层叠画，gpui 按同序叠涂。
+pub fn content_dialog_shadow_layers(dark: bool) -> Vec<gpui_kit::BoxShadow> {
+    const LAYERS: i32 = 4;
+    (1..=LAYERS)
+        .rev()
+        .map(|i| {
+            let expand = i as f64 * 1.5;
+            let alpha = if dark {
+                6 + (LAYERS - i) * 4
+            } else {
+                3 + (LAYERS - i) * 2
+            };
+            gpui_kit::BoxShadow {
+                color: DtkColor::rgba(0.0, 0.0, 0.0, alpha as f64 / 255.0).to_hsla(),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(expand as f32),
+                inset: false,
+            }
+        })
+        .collect()
+}
+
+/// 结果（ExContentDialog::ContentDialogResult）：None = 关闭钮 / ESC。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ContentDialogResult {
+    None,
+    Primary,
+    Secondary,
+}
+
+impl Default for ContentDialogResult {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+/// 默认按钮落点（ExContentDialog::ContentDialogButton）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ContentDialogButton {
+    None,
+    Primary,
+    Secondary,
+    Close,
+}
+
+impl Default for ContentDialogButton {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+/// 按钮槽位：行序固定 [Close][Secondary][Primary]（buildUI addWidget 顺序）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ContentDialogSlot {
+    Close,
+    Secondary,
+    Primary,
+}
+
+impl ContentDialogSlot {
+    /// 槽位触发的结果（buildUI connect：primary→Primary、secondary→Secondary、
+    /// close→None + reject）。
+    pub fn result(self) -> ContentDialogResult {
+        match self {
+            ContentDialogSlot::Close => ContentDialogResult::None,
+            ContentDialogSlot::Secondary => ContentDialogResult::Secondary,
+            ContentDialogSlot::Primary => ContentDialogResult::Primary,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            ContentDialogSlot::Close => "close",
+            ContentDialogSlot::Secondary => "secondary",
+            ContentDialogSlot::Primary => "primary",
+        }
+    }
+}
+
+impl ContentDialogButton {
+    /// 默认按钮 → 槽位（applyDefaultButtonStyle 的 switch；NoneButton 无落点）。
+    pub fn slot(self) -> Option<ContentDialogSlot> {
+        match self {
+            ContentDialogButton::None => None,
+            ContentDialogButton::Primary => Some(ContentDialogSlot::Primary),
+            ContentDialogButton::Secondary => Some(ContentDialogSlot::Secondary),
+            ContentDialogButton::Close => Some(ContentDialogSlot::Close),
+        }
+    }
+}
+
+/// 可见按钮行序（updateButtonVisibility：文本非空才可见；addWidget 固定
+/// [Close][Secondary][Primary]）。
+pub fn content_dialog_button_order(
+    close: bool,
+    secondary: bool,
+    primary: bool,
+) -> Vec<ContentDialogSlot> {
+    let mut row = Vec::with_capacity(3);
+    if close {
+        row.push(ContentDialogSlot::Close);
+    }
+    if secondary {
+        row.push(ContentDialogSlot::Secondary);
+    }
+    if primary {
+        row.push(ContentDialogSlot::Primary);
+    }
+    row
+}
+
+/// 卡面宽度钳制：clamp(hint, 320, 548)（QDialog setMinimumWidth/setMaximumWidth
+/// 的 320+2×8 / 548+2×8 外层钳制对应到卡面）。
+pub fn content_dialog_width_for(hint: f64) -> f64 {
+    hint.clamp(CONTENT_DIALOG_MIN_WIDTH, CONTENT_DIALOG_MAX_WIDTH)
+}
+
+/// `ExContentDialog`：WinUI 3 ContentDialog 风格对话框（T15 核心 = Dialog
+/// 自定义内容区）。
+///
+/// 结构 = 卡面（8 圆角 + 双区底色 + 1px 低对比描边 + 4 层阴影）+ 标题
+/// （20px DemiBold）+ 内容区（`content_text` 文本或 `content_widget` 自定义
+/// 控件——`setContentWidget` 后调者胜语义，声明式以 widget 优先）+ 按钮行。
+/// 内容区几何真值见模块文档；开/关与结果由宿主持有（`on_click` 按结果回调、
+/// `on_escape` 承接 ESC）。不可 Clone（含 AnyElement 内容控件）。
+#[derive(gpui_kit::IntoElement)]
+pub struct ContentDialog {
+    id: ElementId,
+    title: Option<SharedString>,
+    content_text: Option<SharedString>,
+    content_widget: Option<AnyElement>,
+    primary_text: Option<SharedString>,
+    secondary_text: Option<SharedString>,
+    close_text: Option<SharedString>,
+    primary_enabled: bool,
+    secondary_enabled: bool,
+    default_button: ContentDialogButton,
+    on_click: Option<Rc<dyn Fn(ContentDialogResult, &ClickEvent, &mut Window, &mut App)>>,
+    on_escape: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    width: f64,
+}
+
+impl ContentDialog {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            title: None,
+            content_text: None,
+            content_widget: None,
+            primary_text: None,
+            secondary_text: None,
+            close_text: None,
+            primary_enabled: true,
+            secondary_enabled: true,
+            default_button: ContentDialogButton::None,
+            on_click: None,
+            on_escape: None,
+            width: CONTENT_DIALOG_DEFAULT_WIDTH,
+        }
+    }
+
+    /// `setTitle`（隐藏语义：空串不可见）。
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// `setContent`：14px 正文（`contentWidget` 存在时不可见）。
+    pub fn content_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.content_text = Some(text.into());
+        self
+    }
+
+    /// `setContentWidget`：自定义内容控件（T15 核心——占满内容区宽度，
+    /// 文本标签不可见）。
+    pub fn content_widget(mut self, widget: impl IntoElement) -> Self {
+        self.content_widget = Some(widget.into_any_element());
+        self
+    }
+
+    /// `setPrimaryButtonText`（空串 = 隐藏，updateButtonVisibility）。
+    pub fn primary_button(mut self, text: impl Into<SharedString>) -> Self {
+        self.primary_text = Some(text.into());
+        self
+    }
+
+    /// `setSecondaryButtonText`（空串 = 隐藏）。
+    pub fn secondary_button(mut self, text: impl Into<SharedString>) -> Self {
+        self.secondary_text = Some(text.into());
+        self
+    }
+
+    /// `setCloseButtonText`（空串 = 隐藏）。
+    pub fn close_button(mut self, text: impl Into<SharedString>) -> Self {
+        self.close_text = Some(text.into());
+        self
+    }
+
+    /// `setIsPrimaryButtonEnabled`。
+    pub fn primary_enabled(mut self, enabled: bool) -> Self {
+        self.primary_enabled = enabled;
+        self
+    }
+
+    /// `setIsSecondaryButtonEnabled`。
+    pub fn secondary_enabled(mut self, enabled: bool) -> Self {
+        self.secondary_enabled = enabled;
+        self
+    }
+
+    /// `setDefaultButton`：accent 呈现（映射 DTK `PushButton::suggest`——
+    /// ExWidgets 库内 accent 属性无 QSS 消费者）。
+    pub fn default_button(mut self, button: ContentDialogButton) -> Self {
+        self.default_button = button;
+        self
+    }
+
+    /// 按钮点击（primaryButtonClicked/secondaryButtonClicked/
+    /// closeButtonClicked 三信号合一，按 [`ContentDialogSlot::result`] 归一）。
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(ContentDialogResult, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// ESC 关闭（keyPressEvent 覆写：result None + closeButtonClicked +
+    /// reject）。仅当焦点位于对话框子树内时到达（gpui 沿焦点链派发——
+    /// Qt 端为模态级 grab，近似在案）。
+    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_escape = Some(Rc::new(handler));
+        self
+    }
+
+    /// 卡面宽度（缺省 480，钳 [320, 548]）。
+    pub fn width(mut self, width: f64) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// 可见按钮行（updateButtonVisibility：文本非空才可见）。
+    pub fn visible_buttons(&self) -> Vec<ContentDialogSlot> {
+        content_dialog_button_order(
+            self.close_text.as_ref().is_some_and(|t| !t.is_empty()),
+            self.secondary_text.as_ref().is_some_and(|t| !t.is_empty()),
+            self.primary_text.as_ref().is_some_and(|t| !t.is_empty()),
+        )
+    }
+
+    /// 是否含自定义内容控件（`contentWidget != nullptr`）。
+    pub fn has_content_widget(&self) -> bool {
+        self.content_widget.is_some()
+    }
+}
+
+impl RenderOnce for ContentDialog {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.dtk_palette().clone();
+        let dark = cx.dtk_is_dark();
+        let id = self.id.clone();
+        let ink = p.window_text().to_hsla();
+        // 文本字段先取副本再消费 AnyElement（部分移动后不可再借 self）。
+        let title = self.title.clone().filter(|t| !t.is_empty());
+        let content_text = self.content_text.clone().filter(|t| !t.is_empty());
+        let primary_text = self.primary_text.clone().filter(|t| !t.is_empty());
+        let secondary_text = self.secondary_text.clone().filter(|t| !t.is_empty());
+        let close_text = self.close_text.clone().filter(|t| !t.is_empty());
+        // 可见按钮行（updateButtonVisibility：文本非空才可见）。
+        let slots = content_dialog_button_order(
+            close_text.is_some(),
+            secondary_text.is_some(),
+            primary_text.is_some(),
+        );
+        // 对话框可访问名：标题 → 正文 → 通用「对话框」。
+        let a11y_label = title
+            .clone()
+            .or_else(|| content_text.clone())
+            .unwrap_or_else(|| a11y::label(a11y::KEY_DIALOG));
+        let a11y_id = a11y::id("dialog", &id.to_string());
+
+        // ---- 顶部区：内距 16（上/左/右）+ [标题][12][内容]（间距无条件插入，
+        // 与 innerLayout addSpacing 序一致；底色 Base）。
+        let mut top = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .pt(px(CONTENT_DIALOG_PADDING as f32))
+            .px(px(CONTENT_DIALOG_PADDING as f32));
+        if let Some(title) = title {
+            top = top.child(
+                div()
+                    .w_full()
+                    .text_size(px(CONTENT_DIALOG_TITLE_FONT_SIZE as f32))
+                    .font_weight(FontWeight::SEMIBOLD) // QFont::DemiBold
+                    .line_height(relative(CONTENT_DIALOG_TITLE_LINE_HEIGHT as f32))
+                    .text_color(ink)
+                    .child(title),
+            );
+        }
+        top = top.child(div().h(px(CONTENT_DIALOG_TITLE_CONTENT_GAP as f32)));
+        match self.content_widget {
+            // setContentWidget：文本标签隐藏，自定义控件占满内容区。
+            Some(widget) => top = top.child(widget),
+            None => {
+                if let Some(text) = content_text {
+                    top = top.child(
+                        div()
+                            .w_full()
+                            .text_size(px(CONTENT_DIALOG_BODY_FONT_SIZE as f32))
+                            .line_height(relative(CONTENT_DIALOG_BODY_LINE_HEIGHT as f32))
+                            .text_color(ink)
+                            .child(text),
+                    );
+                }
+            }
+        }
+
+        // ---- 按钮行：[stretch] [Close][Secondary][Primary] [stretch]——
+        // 双 addStretch = 居中（头注释「右对齐」与代码不符，探针左右留白
+        // 各 20px 实证）；间距 8、min 宽 120、高 36（PushButton 缺省）。
+        let default_slot = self.default_button.slot();
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(CONTENT_DIALOG_BUTTON_SPACING as f32))
+            .w_full();
+        for slot in slots {
+            let text = match slot {
+                ContentDialogSlot::Close => close_text.clone().unwrap(),
+                ContentDialogSlot::Secondary => secondary_text.clone().unwrap(),
+                ContentDialogSlot::Primary => primary_text.clone().unwrap(),
+            };
+            // accent → suggest 形态（a11y 落 DefaultButton）；applyDefaultButtonStyle。
+            let mut btn = if Some(slot) == default_slot {
+                PushButton::suggest(child_id(&id, slot.key()), text)
+            } else {
+                PushButton::new(child_id(&id, slot.key()), text)
+            };
+            match slot {
+                ContentDialogSlot::Primary => {
+                    btn = btn.disabled(!self.primary_enabled);
+                }
+                ContentDialogSlot::Secondary => {
+                    btn = btn.disabled(!self.secondary_enabled);
+                }
+                ContentDialogSlot::Close => {}
+            }
+            if let Some(cb) = self.on_click.clone() {
+                let result = slot.result();
+                btn = btn.on_click(move |e, w, cx| cb(result, e, w, cx));
+            }
+            // min 宽 120 施加于包装层（PushButton 无宽度字段；按钮在其内居中
+            // ——视觉等价 Qt 的 120 宽按钮居中文本）。
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(CONTENT_DIALOG_BUTTON_MIN_WIDTH as f32))
+                    .child(btn),
+            );
+        }
+
+        // ---- 卡面：双区底色（内容区 Base / 按钮带 Window）+ 1px 低对比描边
+        // + 4 层阴影（元素自身阴影不被自身 overflow_hidden 裁剪，T7 实证）。
+        let mut card = div()
+            .id(id)
+            .a11y_role(a11y::Role::Dialog)
+            .a11y_id(a11y_id)
+            .a11y_label(a11y_label)
+            .flex()
+            .flex_col()
+            .w(px(self.width as f32))
+            .flex_shrink_0()
+            .rounded(px(CONTENT_DIALOG_RADIUS as f32))
+            .overflow_hidden()
+            .border_1()
+            .border_color(content_dialog_border_color(dark).to_hsla())
+            .bg(p.base().to_hsla())
+            .shadow(content_dialog_shadow_layers(dark))
+            .child(top)
+            .child(div().h(px(CONTENT_DIALOG_CONTENT_BUTTON_GAP as f32)));
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .bg(p.window().to_hsla())
+                .pt(px(CONTENT_DIALOG_BUTTON_MARGIN_V as f32))
+                .pb(px(CONTENT_DIALOG_BUTTON_MARGIN_V as f32))
+                .child(row),
+        );
+
+        // ---- ESC → 关闭（keyPressEvent 覆写；焦点在子树内时到达）。
+        if let Some(cb) = self.on_escape {
+            card = card.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key.as_str() == "escape" {
+                    cx.stop_propagation();
+                    cb(window, cx);
+                }
+            });
+        }
+        card
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 测试
 // ---------------------------------------------------------------------------
 
@@ -1326,5 +2328,330 @@ mod tests {
             crate::sizemode::push_button_height(SizeMode::Compact, crate::sizemode::APP_FONT_LINE_HEIGHT),
             28.0
         );
+    }
+
+    #[test]
+    fn dialogs_message_box_constants_match_oracle() {
+        // T10 oracle：窗边距 8、图标 32、图标→文本 17（5+7+5）、无图标缩进 20、
+        // 网格间距 5、informative 边距 7、按钮间隙 5
+        assert_eq!(MESSAGE_BOX_MARGIN, 8.0);
+        assert_eq!(MESSAGE_BOX_ICON_SIZE, 32.0);
+        assert_eq!(MESSAGE_BOX_ICON_TEXT_GAP, 17.0);
+        assert_eq!(MESSAGE_BOX_NOICON_TEXT_INDENT, 20.0);
+        assert_eq!(MESSAGE_BOX_GRID_SPACING, 5.0);
+        assert_eq!(MESSAGE_BOX_INFO_MARGINS_V, 7.0);
+        assert_eq!(MESSAGE_BOX_BUTTON_SPACING, 5.0);
+        // oracle：273×124（icon+info）、161×89（icon 单行单钮）、192×86（noicon）
+        assert_eq!(message_box_buttons_gap(true, false), 13.0);
+        assert_eq!(message_box_buttons_gap(false, false), 10.0);
+        assert_eq!(message_box_buttons_gap(true, true), 5.0);
+        assert_eq!(message_box_buttons_gap(false, true), 5.0);
+    }
+
+    #[test]
+    fn dialogs_message_box_buttons_bits_match_qt() {
+        // qmessagebox.h 位值照抄
+        assert_eq!(StandardButton::Ok.value(), 0x400);
+        assert_eq!(StandardButton::Yes.value(), 0x4000);
+        assert_eq!(StandardButton::No.value(), 0x10000);
+        assert_eq!(StandardButton::Abort.value(), 0x40000);
+        assert_eq!(StandardButton::Retry.value(), 0x80000);
+        assert_eq!(StandardButton::Ignore.value(), 0x100000);
+        assert_eq!(StandardButton::Cancel.value(), 0x400000);
+        assert_eq!(StandardButton::RestoreDefaults.value(), 0x0800_0000);
+        // 位组合：OR / contains / union / iter 升序 / EMPTY
+        let combo = StandardButtons::OK | StandardButtons::CANCEL;
+        assert_eq!(combo.bits(), 0x400_400);
+        assert!(combo.contains(StandardButton::Ok));
+        assert!(combo.contains(StandardButton::Cancel));
+        assert!(!combo.contains(StandardButton::Yes));
+        assert_eq!(combo.union(StandardButtons::YES).bits(), 0x404_400);
+        assert_eq!(
+            combo.iter(),
+            vec![StandardButton::Ok, StandardButton::Cancel]
+        );
+        assert!(StandardButtons::EMPTY.iter().is_empty());
+        let one: StandardButtons = StandardButton::Yes.into();
+        assert_eq!(one, StandardButtons::YES);
+    }
+
+    #[test]
+    fn dialogs_message_box_button_order_kde_layout() {
+        // KdeLayout 角色序的 oracle 三例（T10 真机探针）：
+        // Ok|Cancel → Ok, Cancel
+        assert_eq!(
+            message_box_button_order([StandardButton::Ok, StandardButton::Cancel]),
+            vec![StandardButton::Ok, StandardButton::Cancel]
+        );
+        // Yes|No|Cancel → Yes, No, Cancel
+        assert_eq!(
+            message_box_button_order([
+                StandardButton::Yes,
+                StandardButton::No,
+                StandardButton::Cancel
+            ]),
+            vec![StandardButton::Yes, StandardButton::No, StandardButton::Cancel]
+        );
+        // Abort|Retry|Ignore → Retry, Ignore, Abort（Accept 在 Reject 左）
+        assert_eq!(
+            message_box_button_order([
+                StandardButton::Abort,
+                StandardButton::Retry,
+                StandardButton::Ignore
+            ]),
+            vec![
+                StandardButton::Retry,
+                StandardButton::Ignore,
+                StandardButton::Abort
+            ]
+        );
+        // 角色序：Help 最左；Save|Discard|Cancel → Save, Discard, Cancel
+        assert_eq!(
+            message_box_button_order([
+                StandardButton::Help,
+                StandardButton::Ok,
+                StandardButton::Cancel
+            ]),
+            vec![
+                StandardButton::Help,
+                StandardButton::Ok,
+                StandardButton::Cancel
+            ]
+        );
+        assert_eq!(
+            message_box_button_order([
+                StandardButton::Save,
+                StandardButton::Discard,
+                StandardButton::Cancel
+            ]),
+            vec![
+                StandardButton::Save,
+                StandardButton::Discard,
+                StandardButton::Cancel
+            ]
+        );
+        // 同角色稳定（插入序）：Ignore 先插则 Ignore 在 Retry 前
+        assert_eq!(
+            message_box_button_order([
+                StandardButton::Abort,
+                StandardButton::Ignore,
+                StandardButton::Retry
+            ]),
+            vec![
+                StandardButton::Ignore,
+                StandardButton::Retry,
+                StandardButton::Abort
+            ]
+        );
+        // 角色序真值：Accept 组(5) 在 Yes(2)/No(3) 右、Reject(9) 最右
+        assert!(StandardButton::Yes.role_rank() < StandardButton::Ok.role_rank());
+        assert!(StandardButton::Ok.role_rank() < StandardButton::Cancel.role_rank());
+        assert!(StandardButton::Discard.role_rank() < StandardButton::Cancel.role_rank());
+    }
+
+    #[test]
+    fn dialogs_message_box_icon_and_glyph_mapping() {
+        // SP_MessageBox* → bloom dialog-* 资产
+        assert_eq!(MessageBoxIcon::default(), MessageBoxIcon::None);
+        assert_eq!(MessageBoxIcon::None.theme_name(), None);
+        assert_eq!(
+            MessageBoxIcon::Information.theme_name(),
+            Some("dialog-information")
+        );
+        assert_eq!(MessageBoxIcon::Question.theme_name(), Some("dialog-question"));
+        assert_eq!(MessageBoxIcon::Warning.theme_name(), Some("dialog-warning"));
+        assert_eq!(MessageBoxIcon::Critical.theme_name(), Some("dialog-error"));
+        // 前置字形：Ok/Yes=✓、Cancel/No=×、其余无
+        assert_eq!(StandardButton::Ok.glyph(), Some(ButtonGlyph::Check));
+        assert_eq!(StandardButton::Yes.glyph(), Some(ButtonGlyph::Check));
+        assert_eq!(StandardButton::Cancel.glyph(), Some(ButtonGlyph::Cross));
+        assert_eq!(StandardButton::No.glyph(), Some(ButtonGlyph::Cross));
+        assert_eq!(StandardButton::Retry.glyph(), None);
+        assert_eq!(StandardButton::Ignore.glyph(), None);
+        assert_eq!(StandardButton::Abort.glyph(), None);
+        assert_eq!(StandardButton::Help.glyph(), None);
+        // i18n key 命名空间（值存在性由 i18n::i18n_keys_exist 全量覆盖）
+        assert_eq!(StandardButton::Ok.text_key(), "dtk.messagebox.ok");
+        assert_eq!(StandardButton::Cancel.text_key(), "dtk.messagebox.cancel");
+        assert_eq!(
+            StandardButton::RestoreDefaults.text_key(),
+            "dtk.messagebox.restore_defaults"
+        );
+    }
+
+    #[test]
+    fn dialogs_message_box_builder_semantics() {
+        let mut mb = MessageBox::new("mb")
+            .icon(MessageBoxIcon::Warning)
+            .title("WM 标题")
+            .text("主文本")
+            .width(360.0)
+            .default_button(StandardButton::Ok)
+            .buttons(StandardButtons::OK | StandardButtons::CANCEL);
+        mb = mb.informative_text("补充说明");
+        assert_eq!(mb.title.as_deref(), Some("WM 标题"));
+        assert_eq!(mb.text.as_deref(), Some("主文本"));
+        assert_eq!(mb.informative_text.as_deref(), Some("补充说明"));
+        assert_eq!(mb.width, Some(360.0));
+        assert_eq!(mb.default_button, Some(StandardButton::Ok));
+        assert_eq!(mb.icon, MessageBoxIcon::Warning);
+        assert_eq!(mb.buttons.len(), 2);
+        // 默认按钮不在组合里也合法（宿主语义）
+        assert_ne!(mb.default_button, Some(StandardButton::Cancel));
+        let empty = MessageBox::new("mb2");
+        assert!(empty.buttons.is_empty());
+        assert_eq!(empty.default_button, None);
+        assert_eq!(empty.width, None);
+    }
+
+    #[test]
+    fn dialogs_content_dialog_constants_match_source() {
+        // excontentdialog.cpp 设计常量（WinUI 3 ContentDialog 参考）
+        assert_eq!(CONTENT_DIALOG_RADIUS, 8.0);
+        assert_eq!(CONTENT_DIALOG_PADDING, 16.0);
+        assert_eq!(CONTENT_DIALOG_TITLE_CONTENT_GAP, 12.0);
+        assert_eq!(CONTENT_DIALOG_CONTENT_BUTTON_GAP, 16.0);
+        assert_eq!(CONTENT_DIALOG_BUTTON_MARGIN_V, 16.0);
+        assert_eq!(CONTENT_DIALOG_BUTTON_SPACING, 8.0);
+        assert_eq!(CONTENT_DIALOG_BUTTON_MIN_WIDTH, 120.0);
+        assert_eq!(CONTENT_DIALOG_TITLE_FONT_SIZE, 20.0);
+        assert_eq!(CONTENT_DIALOG_BODY_FONT_SIZE, 14.0);
+        assert_eq!(CONTENT_DIALOG_TITLE_LINE_HEIGHT, 1.45);
+        assert_eq!(CONTENT_DIALOG_BODY_LINE_HEIGHT, 1.5);
+        assert_eq!(CONTENT_DIALOG_SHADOW_MARGIN, 8.0);
+        assert_eq!(CONTENT_DIALOG_MIN_WIDTH, 320.0);
+        assert_eq!(CONTENT_DIALOG_MAX_WIDTH, 548.0);
+        assert_eq!(CONTENT_DIALOG_DEFAULT_WIDTH, 480.0);
+        // probe 布局真值（/tmp/probe-cdialog/，card 320×183）：
+        // 16(pad) + 29(title) + 12 + 42(content 2 行) + 16(gap) + 68(按钮带 16+36+16) = 183
+        assert_eq!(
+            CONTENT_DIALOG_PADDING
+                + 29.0
+                + CONTENT_DIALOG_TITLE_CONTENT_GAP
+                + 42.0
+                + CONTENT_DIALOG_CONTENT_BUTTON_GAP
+                + CONTENT_DIALOG_BUTTON_MARGIN_V * 2.0
+                + 36.0,
+            183.0
+        );
+    }
+
+    #[test]
+    fn dialogs_content_dialog_button_order_and_result() {
+        // 行序固定 [Close][Secondary][Primary]（buildUI addWidget）；文本非空才可见
+        assert_eq!(
+            content_dialog_button_order(true, true, true),
+            vec![
+                ContentDialogSlot::Close,
+                ContentDialogSlot::Secondary,
+                ContentDialogSlot::Primary
+            ]
+        );
+        assert_eq!(
+            content_dialog_button_order(false, true, true),
+            vec![ContentDialogSlot::Secondary, ContentDialogSlot::Primary]
+        );
+        assert!(content_dialog_button_order(false, false, false).is_empty());
+        // 槽位 → 结果（buildUI connect）
+        assert_eq!(ContentDialogSlot::Primary.result(), ContentDialogResult::Primary);
+        assert_eq!(
+            ContentDialogSlot::Secondary.result(),
+            ContentDialogResult::Secondary
+        );
+        assert_eq!(ContentDialogSlot::Close.result(), ContentDialogResult::None);
+        // 默认按钮落点（applyDefaultButtonStyle switch；NoneButton 无落点）
+        assert_eq!(ContentDialogButton::None.slot(), None);
+        assert_eq!(
+            ContentDialogButton::Primary.slot(),
+            Some(ContentDialogSlot::Primary)
+        );
+        assert_eq!(
+            ContentDialogButton::Secondary.slot(),
+            Some(ContentDialogSlot::Secondary)
+        );
+        assert_eq!(
+            ContentDialogButton::Close.slot(),
+            Some(ContentDialogSlot::Close)
+        );
+        // 缺省态
+        assert_eq!(ContentDialogResult::default(), ContentDialogResult::None);
+        assert_eq!(ContentDialogButton::default(), ContentDialogButton::None);
+    }
+
+    #[test]
+    fn dialogs_content_dialog_shadow_and_border_truth() {
+        // 阴影 4 层：expand = i×1.5（i=4..1）、y 偏移 +1、blur 0、
+        // α light 3/5/7/9 dark 6/10/14/18（paintEvent layers 公式）
+        let light = content_dialog_shadow_layers(false);
+        assert_eq!(light.len(), 4);
+        let spreads = [6.0, 4.5, 3.0, 1.5];
+        let alphas = [3.0, 5.0, 7.0, 9.0];
+        for (i, sh) in light.iter().enumerate() {
+            assert_eq!(sh.spread_radius, px(spreads[i] as f32));
+            assert_eq!(sh.offset, point(px(0.), px(1.)));
+            assert_eq!(sh.blur_radius, px(0.));
+            let a = (sh.color.a * 255.0).round() as i32;
+            assert_eq!(a, alphas[i] as i32);
+        }
+        let dark = content_dialog_shadow_layers(true);
+        let dark_alphas = [6.0, 10.0, 14.0, 18.0];
+        for (i, sh) in dark.iter().enumerate() {
+            let a = (sh.color.a * 255.0).round() as i32;
+            assert_eq!(a, dark_alphas[i] as i32);
+        }
+        // 描边：黑 α15 / 白 α20（probe blend #f0f0f0 on 白、#393939 on #282828）
+        let b = content_dialog_border_color(false);
+        assert_eq!((b.r, b.g, b.b), (0.0, 0.0, 0.0));
+        assert_eq!((b.a * 255.0).round() as i32, 15);
+        let b = content_dialog_border_color(true);
+        assert_eq!((b.r, b.g, b.b), (1.0, 1.0, 1.0));
+        assert_eq!((b.a * 255.0).round() as i32, 20);
+        // 宽度钳制（卡面 [320, 548]）
+        assert_eq!(content_dialog_width_for(200.0), 320.0);
+        assert_eq!(content_dialog_width_for(480.0), 480.0);
+        assert_eq!(content_dialog_width_for(600.0), 548.0);
+    }
+
+    #[test]
+    fn dialogs_content_dialog_builder_semantics() {
+        let mut cd = ContentDialog::new("cd")
+            .title("删除项目")
+            .content_text("此操作不可撤销")
+            .primary_button("删除")
+            .secondary_button("取消")
+            .default_button(ContentDialogButton::Primary)
+            .width(420.0);
+        assert_eq!(cd.visible_buttons(), vec![
+            ContentDialogSlot::Secondary,
+            ContentDialogSlot::Primary
+        ]);
+        assert!(!cd.has_content_widget());
+        assert_eq!(cd.default_button.slot(), Some(ContentDialogSlot::Primary));
+        assert_eq!(cd.width, 420.0);
+        // setContentWidget：自定义内容控件落位
+        let with_widget = ContentDialog::new("cd5").content_widget(div().child("表单"));
+        assert!(with_widget.has_content_widget());
+        // 主/次按钮可禁用（close 无 disabled API）
+        cd = ContentDialog::new("cd2")
+            .primary_button("删除")
+            .primary_enabled(false)
+            .secondary_button("取消")
+            .secondary_enabled(false);
+        assert_eq!(cd.visible_buttons(), vec![
+            ContentDialogSlot::Secondary,
+            ContentDialogSlot::Primary
+        ]);
+        // 空串 = 隐藏（updateButtonVisibility）
+        let hidden = ContentDialog::new("cd3")
+            .title("")
+            .content_text("")
+            .primary_button("")
+            .secondary_button("取消");
+        assert_eq!(hidden.visible_buttons(), vec![ContentDialogSlot::Secondary]);
+        // 无按钮 → 空行；缺省宽 480
+        let bare = ContentDialog::new("cd4");
+        assert!(bare.visible_buttons().is_empty());
+        assert_eq!(bare.width, CONTENT_DIALOG_DEFAULT_WIDTH);
+        assert!(!bare.has_content_widget());
     }
 }

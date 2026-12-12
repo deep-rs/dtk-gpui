@@ -13,6 +13,7 @@ sys-locale = "0.3"
 serde_json.workspace = true
 image.workspace = true
 dirs = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 icons = { path = "../icons" }
 theme = { path = "../theme" }
 

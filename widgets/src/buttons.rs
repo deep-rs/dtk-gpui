@@ -22,9 +22,9 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, linear_color_stop, linear_gradient, Animation, AnimationExt as _, App, Background,
-    BoxShadow, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
-    Window, px,
+    canvas, div, linear_color_stop, linear_gradient, point, Animation, AnimationExt as _, App,
+    Background, BoxShadow, ClickEvent, ElementId, Hsla, IntoElement, PathBuilder, Pixels,
+    RenderOnce, SharedString, Window, px,
 };
 
 use theme::color::{adjust_color, adjust_lightness, blend_color, DtkColor};
@@ -252,6 +252,16 @@ pub fn button_geometry(cx: &App) -> (Pixels, Pixels, Pixels) {
 
 /// DTK 文本按钮。`DPushButton` 对应 [`PushButton::new`]，
 /// `DSuggestButton` 对应 [`PushButton::suggest`]，`DWarningButton` 对应
+/// MessageBox 标准按钮的前置字形（QDialogButtonBox 标准按钮图标语义；
+/// DDE bloom 主题 dialog-ok/cancel 呈现为细笔画 ✓/×，T10 oracle 采样）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonGlyph {
+    /// 确认勾（SP_DialogOkButton/SP_DialogYesButton 呈现）。
+    Check,
+    /// 否定叉（SP_DialogCancelButton/SP_DialogNoButton 呈现）。
+    Cross,
+}
+
 /// [`PushButton::warning`]（DTK 中后两者即 PushButton 的换色子类）。
 #[derive(Clone, gpui_kit::IntoElement)]
 pub struct PushButton {
@@ -261,6 +271,7 @@ pub struct PushButton {
     disabled: bool,
     stretch: bool,
     font_size: f64,
+    glyph: Option<ButtonGlyph>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
 }
 
@@ -279,6 +290,7 @@ impl PushButton {
             stretch: false,
             // T37：DTK 应用默认字体 12pt=16px（探针墨高 16 实测），不是 14
             font_size: 16.0,
+            glyph: None,
             on_click: None,
         }
     }
@@ -301,6 +313,12 @@ impl PushButton {
     /// 覆盖文字字号（DFloatingMessage 的动作按钮用 QLabel 同款 16px）。
     pub fn font_size(mut self, size: f64) -> Self {
         self.font_size = size;
+        self
+    }
+
+    /// 前置字形（MessageBox 标准按钮 ✓/×；QDialogButtonBox 标准按钮图标语义）。
+    pub fn glyph(mut self, glyph: ButtonGlyph) -> Self {
+        self.glyph = Some(glyph);
         self
     }
 
@@ -345,11 +363,55 @@ impl RenderOnce for PushButton {
             .flex()
             .items_center()
             .justify_center()
+            // 字形与文本的间距（qcommonstyle CE_PushButtonLabel：iconSpacing=4
+            // 为 QPushButton::sizeHint 硬编码；oracle en 宽度差 -6px 实证修正）
+            .gap(px(4.))
             .when(self.stretch, |d| d.flex_1())
             .h(h)
             .px(px_pad)
             .rounded(radius)
             .text_size(px(self.font_size as f32))
+            .when_some(self.glyph, |d, glyph| {
+                // 字形色 = 按钮文本色 × 0.45（oracle：light 底 236 上墨 ~126-135 ≈
+                // 黑 α.45；暗色同构；bloom 图标自身的固定灰蓝近似）。
+                let mut ink = normal.fg;
+                ink.a *= 0.45;
+                d.child(
+                    canvas(
+                        move |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            // 图标槽 = PM_SmallIconSize 16（QDialogButtonBox 标准按钮
+                            // 图标以 SP 尺寸渲染）；bloom dialog-ok/cancel 墨迹
+                            // ≈6×7（T10 oracle ASCII 采样）居中于槽内，1.2px 细笔画。
+                            let (x0, y0) = (bounds.origin.x, bounds.origin.y);
+                            let g = px(7.);
+                            let (gx, gy) = (
+                                x0 + (bounds.size.width - g) / 2.,
+                                y0 + (bounds.size.height - g) / 2.,
+                            );
+                            let mut path = PathBuilder::stroke(px(1.2));
+                            match glyph {
+                                ButtonGlyph::Check => {
+                                    path.move_to(point(gx + g * 0.07, gy + g * 0.5));
+                                    path.line_to(point(gx + g * 0.36, gy + g * 0.79));
+                                    path.line_to(point(gx + g * 0.93, gy + g * 0.21));
+                                }
+                                ButtonGlyph::Cross => {
+                                    path.move_to(point(gx + g * 0.07, gy + g * 0.07));
+                                    path.line_to(point(gx + g * 0.93, gy + g * 0.93));
+                                    path.move_to(point(gx + g * 0.93, gy + g * 0.07));
+                                    path.line_to(point(gx + g * 0.07, gy + g * 0.93));
+                                }
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, ink);
+                            }
+                        },
+                    )
+                    .w(px(16.))
+                    .h(px(16.)),
+                )
+            })
             .when(self.disabled, |d| {
                 d.bg(disabled.bg).text_color(disabled.fg).cursor_default()
             })

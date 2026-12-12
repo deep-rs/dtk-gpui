@@ -122,7 +122,9 @@ mod tests {
         keys.push(crate::about::ABOUT_DESCRIPTION_KEY);
         keys.push(crate::about::ABOUT_ACKNOWLEDGEMENTS_KEY);
         keys.push(crate::about::ABOUT_LICENSE_KEY);
-        assert_eq!(keys.len(), 18, "key 集应 = 11 侧栏 + 2 按钮 + 5 About");
+        // T10：MessageBox 18 个标准按钮 key 全量。
+        keys.extend(crate::dialogs::StandardButton::ALL_TEXT_KEYS);
+        assert_eq!(keys.len(), 36, "key 集应 = 11 侧栏 + 2 按钮 + 5 About + 18 MessageBox");
         for locale in ["en", "zh-CN"] {
             set_locale(locale);
             for key in &keys {

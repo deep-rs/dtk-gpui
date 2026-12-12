@@ -38,6 +38,7 @@ pub const KEY_CHECKBOX: &str = "dtk.a11y.checkbox";
 pub const KEY_RADIO: &str = "dtk.a11y.radio";
 pub const KEY_SWITCH: &str = "dtk.a11y.switch";
 pub const KEY_SLIDER: &str = "dtk.a11y.slider";
+pub const KEY_RANGE_SLIDER: &str = "dtk.a11y.range_slider";
 pub const KEY_INPUT_TEXT: &str = "dtk.a11y.input.text";
 pub const KEY_INPUT_PASSWORD: &str = "dtk.a11y.input.password";
 pub const KEY_INPUT_SEARCH: &str = "dtk.a11y.input.search";
@@ -54,8 +55,47 @@ pub const KEY_TAB_BAR: &str = "dtk.a11y.tab_bar";
 pub const KEY_TAB_ADD: &str = "dtk.a11y.tab.add";
 pub const KEY_TAB_CLOSE: &str = "dtk.a11y.tab.close";
 pub const KEY_PROGRESS: &str = "dtk.a11y.progress";
+pub const KEY_MULTI_PROGRESS_RING: &str = "dtk.a11y.multi_progress_ring";
 pub const KEY_SCROLL_VERTICAL: &str = "dtk.a11y.scroll.vertical";
 pub const KEY_SCROLL_HORIZONTAL: &str = "dtk.a11y.scroll.horizontal";
+pub const KEY_SPLITTER: &str = "dtk.a11y.splitter";
+pub const KEY_TOOLBAR: &str = "dtk.a11y.toolbar";
+pub const KEY_STATUS_BAR: &str = "dtk.a11y.status_bar";
+pub const KEY_TABLE_VIEW: &str = "dtk.a11y.table_view";
+pub const KEY_CALENDAR: &str = "dtk.a11y.calendar";
+pub const KEY_CALENDAR_PREV_MONTH: &str = "dtk.a11y.calendar.prev_month";
+pub const KEY_CALENDAR_NEXT_MONTH: &str = "dtk.a11y.calendar.next_month";
+pub const KEY_CALENDAR_SELECT_MONTH: &str = "dtk.a11y.calendar.select_month";
+pub const KEY_CALENDAR_SELECT_YEAR: &str = "dtk.a11y.calendar.select_year";
+pub const KEY_BREADCRUMB_OVERFLOW: &str = "dtk.a11y.breadcrumb.overflow";
+pub const KEY_NAV_PANE: &str = "dtk.a11y.nav.pane";
+pub const KEY_NAV_COLLAPSE: &str = "dtk.a11y.nav.collapse";
+pub const KEY_NAV_EXPAND: &str = "dtk.a11y.nav.expand";
+pub const KEY_COLOR_PICKER: &str = "dtk.a11y.color_picker";
+pub const KEY_COLOR_PICKER_BUTTON: &str = "dtk.a11y.color_picker.button";
+pub const KEY_COLOR_PICKER_DIALOG: &str = "dtk.a11y.color_picker.dialog";
+pub const KEY_COLOR_PICKER_MAP: &str = "dtk.a11y.color_picker.map";
+pub const KEY_COLOR_PICKER_PALETTE: &str = "dtk.a11y.color_picker.palette";
+pub const KEY_COLOR_PICKER_PREVIEW: &str = "dtk.a11y.color_picker.preview";
+pub const KEY_COLOR_PICKER_HEX: &str = "dtk.a11y.color_picker.hex";
+pub const KEY_COLOR_PICKER_REP: &str = "dtk.a11y.color_picker.representation";
+pub const KEY_TEACHING_TIP_CLOSE: &str = "dtk.a11y.teaching_tip.close";
+pub const KEY_TOUR_CLOSE: &str = "dtk.a11y.tour.close";
+pub const KEY_TOUR_STEP: &str = "dtk.a11y.tour.step";
+pub const KEY_AUDIO_METER: &str = "dtk.a11y.audio_meter";
+pub const KEY_INFO_BAR_CLOSE: &str = "dtk.a11y.infobar.close";
+pub const KEY_CAROUSEL_PREVIOUS: &str = "dtk.a11y.carousel.previous";
+pub const KEY_CAROUSEL_NEXT: &str = "dtk.a11y.carousel.next";
+pub const KEY_TIMER_DIAL: &str = "dtk.a11y.timer_dial";
+pub const KEY_TIMELINE: &str = "dtk.a11y.timeline";
+pub const KEY_SPECTRUM: &str = "dtk.a11y.spectrum";
+pub const KEY_LIQUID_GAUGE: &str = "dtk.a11y.liquid_gauge";
+pub const KEY_RADIAL_GAUGE: &str = "dtk.a11y.radial_gauge";
+pub const KEY_MULTI_RADIAL_GAUGE: &str = "dtk.a11y.multi_radial_gauge";
+pub const KEY_BORDER_BEAM: &str = "dtk.a11y.border_beam";
+pub const KEY_BORDER_BEAM_BUTTON: &str = "dtk.a11y.border_beam_button";
+pub const KEY_LYRICS: &str = "dtk.a11y.lyrics";
+pub const KEY_DOCK: &str = "dtk.a11y.dock";
 
 /// 全部 a11y 文案键（`gate-i18n` 之外的自证：双目录都能解析出非 key 的值）。
 pub const LABEL_KEYS: &[&str] = &[
@@ -71,6 +111,7 @@ pub const LABEL_KEYS: &[&str] = &[
     KEY_RADIO,
     KEY_SWITCH,
     KEY_SLIDER,
+    KEY_RANGE_SLIDER,
     KEY_INPUT_TEXT,
     KEY_INPUT_PASSWORD,
     KEY_INPUT_SEARCH,
@@ -87,8 +128,47 @@ pub const LABEL_KEYS: &[&str] = &[
     KEY_TAB_ADD,
     KEY_TAB_CLOSE,
     KEY_PROGRESS,
+    KEY_MULTI_PROGRESS_RING,
     KEY_SCROLL_VERTICAL,
     KEY_SCROLL_HORIZONTAL,
+    KEY_SPLITTER,
+    KEY_TOOLBAR,
+    KEY_STATUS_BAR,
+    KEY_TABLE_VIEW,
+    KEY_CALENDAR,
+    KEY_CALENDAR_PREV_MONTH,
+    KEY_CALENDAR_NEXT_MONTH,
+    KEY_CALENDAR_SELECT_MONTH,
+    KEY_CALENDAR_SELECT_YEAR,
+    KEY_BREADCRUMB_OVERFLOW,
+    KEY_NAV_PANE,
+    KEY_NAV_COLLAPSE,
+    KEY_NAV_EXPAND,
+    KEY_COLOR_PICKER,
+    KEY_COLOR_PICKER_BUTTON,
+    KEY_COLOR_PICKER_DIALOG,
+    KEY_COLOR_PICKER_MAP,
+    KEY_COLOR_PICKER_PALETTE,
+    KEY_COLOR_PICKER_PREVIEW,
+    KEY_COLOR_PICKER_HEX,
+    KEY_COLOR_PICKER_REP,
+    KEY_TEACHING_TIP_CLOSE,
+    KEY_TOUR_CLOSE,
+    KEY_TOUR_STEP,
+    KEY_AUDIO_METER,
+    KEY_INFO_BAR_CLOSE,
+    KEY_CAROUSEL_PREVIOUS,
+    KEY_CAROUSEL_NEXT,
+    KEY_TIMER_DIAL,
+    KEY_TIMELINE,
+    KEY_SPECTRUM,
+    KEY_LIQUID_GAUGE,
+    KEY_RADIAL_GAUGE,
+    KEY_MULTI_RADIAL_GAUGE,
+    KEY_BORDER_BEAM,
+    KEY_BORDER_BEAM_BUTTON,
+    KEY_LYRICS,
+    KEY_DOCK,
 ];
 
 /// 构造 AT-SPI `accessibility_id`：`dtk.<area>.<name>`。

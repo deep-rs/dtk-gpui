@@ -58,6 +58,7 @@ use theme::ActiveDtkTheme;
 use crate::a11y::{self, A11yExt as _};
 use crate::buttons::{child_id, frame_radius_for};
 use crate::listview::{CornerRadii, ItemPosition};
+use crate::motion::{IndicatorRect, SelectionIndicator};
 
 // ---------------------------------------------------------------------------
 // 真值纯函数（单测锚点）
@@ -264,6 +265,23 @@ pub fn flatten_tree(nodes: &[TreeNode], expanded: &std::collections::HashSet<usi
     let mut counter = 0usize;
     walk(nodes, 0, true, expanded, &mut counter, &mut rows);
     rows
+}
+
+/// 选中条矩形（相对树内容区：x=0、y=可见行下标×行高、宽=内容宽、高=行高）。
+/// 选中 id 不在可见链路（被折叠隐藏）/无选中时返回 `None`（指示器不挂载）。
+pub fn tree_selection_rect(
+    rows: &[FlatRow],
+    selected: Option<usize>,
+    row_h: f64,
+    width: f64,
+) -> Option<IndicatorRect> {
+    let index = selected.and_then(|id| rows.iter().position(|r| r.id == id))?;
+    Some(IndicatorRect::new(
+        0.0,
+        index as f32 * row_h as f32,
+        width as f32,
+        row_h as f32,
+    ))
 }
 
 fn walk(
@@ -647,6 +665,15 @@ impl RenderOnce for TreeView {
         let a11y_id = a11y::id("tree", &id.to_string());
         let a11y_label = a11y::label(a11y::KEY_TREE);
 
+        // 选中条：容器级绝对定位层（行之下），选中变化时四维 spring 滑动
+        //（SelectionIndicator；reduce_motion 直接落位、收敛即停帧）。
+        // 宽度 = 内容宽（StyledPanel 边框内缩 1px×frame）。
+        let content_w = self.width - if self.frame { 2.0 } else { 0.0 };
+        let indicator = tree_selection_rect(&rows, selected, row_h, content_w).map(|rect| {
+            SelectionIndicator::new(child_id(&id, "selection-indicator"), rect, highlight)
+                .radius(radius as f32)
+        });
+
         let rows_el: Vec<gpui_kit::AnyElement> = rows
             .into_iter()
             .map(|row| {
@@ -710,16 +737,6 @@ impl RenderOnce for TreeView {
                             }
                         }
                     })
-                    // 选中：全行宽全行高圆角 radius（PE_PanelItemViewRow QTreeView
-                    // 分支 drawRoundedRect；非直角、不随缩进内缩——T63 实测带 =
-                    // 视口全宽 158、两端圆角 8）
-                    .when(is_sel, |d| {
-                        d.child(
-                            div().absolute().left(px(0.)).top(px(0.)).bottom(px(0.))
-                                .right(px(0.)).bg(highlight)
-                                .rounded(px(radius as f32)),
-                        )
-                    })
                     // hover：Midlight 全行圆角 radius（常态无背景带；选中行
                     // hover 为 lighter(120) 混色，交互瞬时态，陈列从简不画）
                     .when(!is_sel, |d| {
@@ -765,12 +782,14 @@ impl RenderOnce for TreeView {
             .a11y_role(a11y::Role::Tree)
             .a11y_id(a11y_id)
             .a11y_label(a11y_label)
+            .relative()
             .w(px(self.width as f32))
             .flex()
             .flex_col()
             // 视口底色 = Base（QTreeView viewport 背景；分支格透出 Base，
             // light #FFFFFF / dark #282828）
-            .bg(p.base().to_hsla());
+            .bg(p.base().to_hsla())
+            .children(indicator);
         if self.frame {
             tree = tree.border_1().border_color(frame);
         }
@@ -1100,6 +1119,26 @@ mod tests {
         // "群" 在两种状态下都是 id=4
         assert_eq!(none[1].id, open[3].id);
         assert_eq!(none[1].label, open[3].label);
+    }
+
+    #[test]
+    fn tree_selection_rect_truth() {
+        let nodes = tree();
+        // 展开好友（id=0）：可见行 = 好友0 / 张三1 / 工作2 / 群4
+        let mut ex = std::collections::HashSet::new();
+        ex.insert(0usize);
+        let rows = flatten_tree(&nodes, &ex);
+        // 选中条 = 可见行下标×行高，全行宽
+        let r = tree_selection_rect(&rows, Some(2), 36.0, 278.0).unwrap();
+        assert_eq!(r, IndicatorRect::new(0.0, 72.0, 278.0, 36.0));
+        // 选中 id 被折叠隐藏（Barbara id=3）/无选中 → 不挂载
+        assert_eq!(tree_selection_rect(&rows, Some(3), 36.0, 278.0), None);
+        assert_eq!(tree_selection_rect(&rows, None, 36.0, 278.0), None);
+        // 展开工作（id=2）后 Barbara 可见：下标 3 → y=108；工作行下标不变
+        ex.insert(2usize);
+        let rows = flatten_tree(&nodes, &ex);
+        assert_eq!(tree_selection_rect(&rows, Some(3), 36.0, 278.0).unwrap().y, 108.0);
+        assert_eq!(tree_selection_rect(&rows, Some(2), 36.0, 278.0).unwrap().y, 72.0);
     }
 
     #[test]

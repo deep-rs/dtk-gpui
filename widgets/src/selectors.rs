@@ -18,6 +18,24 @@
 //!   有刻度为尖角（圆角上半 + 三角尖）；刻度线在柄下滑条下方 33px 条带内，
 //!   1px 宽 11px 高，色 = adjustColor(ObviousBackground, +20)。
 //!   左右图标 16×16（#455A64 圆 + 白 −/+），DIconButton flat 居中。
+//! - 滑条动效/气泡（T5）：值气泡 = `DSlider::setTipValue` + DFloatingWidget——
+//!   Highlight 底 + HighlightedText 文本、圆角 PM_FrameRadius（紧凑 6/普通 8）、
+//!   内容边距 = PM_FloatingWidgetShadowMargins（3/6）、1px hairline + 等效阴影
+//!   （复用 floating.rs 的 T51 标定），气泡顶贴滑条行底、x 居中手柄并钳到
+//!   `[−(m−1), 行宽−宽+(m−1)]`（`dslider.cpp` `updtateTool`：shadowMarge =
+//!   阴影边距 − 1）；显隐即时（QWidget::show，无淡入）。手柄 spring = Fluent
+//!   `sliderInnerRadius`（0.55/0.70/0.40）+
+//!   QNumberStyleAnimation 300ms 存值续播（≈ spring 重定向，T2 Dial 先例）——
+//!   系数归一到静止映射为柄整体缩放 1.0 / 1.27 / 0.73，DTK 圆角矩形观感不变。
+//! - 选择器微动效（T39）：CheckBox 勾选 = Fluent `drawCheckBox` 的 150ms 水平
+//!   裁剪揭示（`setClipRect` 宽 = rect.width × t，仅 Off→On 触发）；RadioButton
+//!   内半径 = `radioButtonInnerRadius` 状态表（按下 outer/2.5、悬停且选中
+//!   outer/1.8、选中 outer/2、其余 0）150ms；SwitchButton 拇指 = `_q_thumb_pos`
+//!   0↔1（拖动期间直取指针位置，松手按 position ≥ 0.5 吸附，Fluent 120ms）。
+//!   本仓把时长换成 motion 契约的 spring（[`spring_micro`] ≈150ms 感知），并
+//!   映射到 DTK 视觉：复选 = 盒体 16→17 生长 + 对勾裁剪揭示；单选 = 选中内圆
+//!   （白/黑孔）半径；开关 = 拇指位置（悬停/按下微加宽是本仓观感适配，Fluent
+//!   原为 scale/stretch）。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,17 +43,24 @@ use std::rc::Rc;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    canvas, div, fill, point, px, quad, App, BorderStyle, Bounds, Context, Corners, DragMoveEvent,
-    Edges, ElementId, Empty, Entity, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels,
-    Point, Render, RenderOnce, SharedString, Window,
+    canvas, div, fill, point, px, quad, AnimationExt as _, AnyElement, App, BorderStyle, Bounds,
+    Context, Corners, DragMoveEvent, Edges, ElementId, Empty, Entity, IntoElement, MouseButton,
+    MouseDownEvent, PathBuilder, Pixels, Point, Render, RenderOnce, SharedString, SpringAnimation,
+    SpringConfig, Window,
 };
 
 use theme::color::{adjust_color, DtkColor};
+use theme::font::DtkThemeFontExt as _;
 use theme::palette::{ColorGroup, DRole, Palette, Role};
 use theme::state::SizeMode;
 use theme::ActiveDtkTheme;
 
 use crate::a11y::{self, A11yExt as _};
+use crate::buttons::child_id;
+use crate::flags::{read_flag, set_flag};
+use crate::floating::{floating_border_color, floating_box_shadow};
+use crate::motion::spring_standard;
+use crate::tabbar::measure_text_width;
 
 // ---------------------------------------------------------------------------
 // 几何真值（纯函数，单测锚点）
@@ -98,6 +123,102 @@ pub const SELECTOR_SPACING: f64 = 9.0;
 pub const SELECTOR_LEFT_INSET: f64 = 4.0;
 /// 禁用态透明度（保留给非调色板场景；选择器实际走 Disabled 调色板组）。
 pub const SELECTOR_DISABLED_OPACITY: f32 = 0.4;
+
+// ---------------------------------------------------------------------------
+// 选择器微动效（T39）几何/映射纯函数
+// ---------------------------------------------------------------------------
+
+/// 微动效弹簧：临界阻尼、ω=40（150ms 处残余 ≈1.7%，对齐 Fluent 的 150ms 时长）。
+pub fn spring_micro() -> SpringConfig {
+    SpringConfig::new(1600.0, 80.0, 1.0)
+}
+
+/// 拖动跟随弹簧：更硬（ω=100），指针映射近似直跟；松手交还 [`spring_micro`]。
+pub fn spring_drag() -> SpringConfig {
+    SpringConfig::new(10_000.0, 200.0, 1.0)
+}
+
+/// 开关拇指行程 = 轨道宽 − 柄宽（普通 50−25=25，紧凑 40−20=20）。
+pub fn switch_thumb_travel(groove_w: f64, handle_w: f64) -> f64 {
+    (groove_w - handle_w).max(0.0)
+}
+
+/// 拇指位置（0 = 贴左缘，1 = 贴右缘）→ 轨道内 x 偏移，钳 [0, 行程]。
+pub fn switch_thumb_offset(pos: f64, groove_w: f64, handle_w: f64) -> f64 {
+    pos.clamp(0.0, 1.0) * switch_thumb_travel(groove_w, handle_w)
+}
+
+/// 拖动位置 = 按下时的位置 + 指针位移/行程（Fluent `pressPosition + dragDistance/thumbTravel`），钳 [0,1]。
+pub fn switch_drag_position(press_pos: f64, dx: f64, travel: f64) -> f64 {
+    (press_pos + dx / travel.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// 松手吸附判定（Fluent：`position >= 0.5` → checked）。
+pub fn switch_drag_commit(position: f64) -> bool {
+    position >= 0.5
+}
+
+/// 拇指绘制宽度：静止 = 柄宽；悬停 +2、按下 +5（本仓观感适配，Fluent 原为 scale/stretch）。
+pub fn switch_thumb_width(handle_w: f64, hovered: bool, pressed: bool) -> f64 {
+    handle_w + if pressed { 5.0 } else if hovered { 2.0 } else { 0.0 }
+}
+
+/// 拇指绘制 x：位置偏移 + 加宽居中，再钳回轨道 [0, 轨道宽 − 绘制宽]。
+pub fn switch_thumb_x(
+    pos: f64,
+    groove_w: f64,
+    handle_w: f64,
+    hovered: bool,
+    pressed: bool,
+) -> f64 {
+    let w = switch_thumb_width(handle_w, hovered, pressed);
+    let centered = switch_thumb_offset(pos, groove_w, handle_w) + (handle_w - w) / 2.0;
+    centered.clamp(0.0, (groove_w - w).max(0.0))
+}
+
+/// 单选内圆半径目标（Fluent `radioButtonInnerRadius` 状态表，`outer` = 指示器/2）。
+///
+/// 分支顺序照抄上游：按下（无论是否选中）→ 悬停且未选 → 悬停且选中 → 选中 → 未选。
+/// 未选时上游不画内圆，值只在选中时有绘制意义。
+pub fn radio_inner_radius_target(checked: bool, hovered: bool, pressed: bool, outer: f64) -> f64 {
+    if pressed {
+        outer / 2.5
+    } else if hovered && !checked {
+        0.0
+    } else if hovered && checked {
+        outer / 1.8
+    } else if checked {
+        outer / 2.0
+    } else {
+        0.0
+    }
+}
+
+/// 复选勾选盒体几何 `(x, size, radius)`：t=0 与 16×16 未选盒（@1 半径 2）重合，
+/// t=1 为真值勾选图标盒（17×17 @0.5 半径 5）。
+pub fn checkbox_check_box(t: f64) -> (f64, f64, f64) {
+    let t = t.clamp(0.0, 1.0);
+    (1.0 - 0.5 * t, 16.0 + t, 2.0 + 3.0 * t)
+}
+
+/// 复选对勾的水平裁剪揭示（Fluent `drawCheckBox` 的 `setClipRect` 语义）：
+/// 返回折线在 x ≤ `x_max` 内的可见线段（零长段丢弃）。
+pub fn clip_polyline_x(points: &[(f64, f64)], x_max: f64) -> Vec<((f64, f64), (f64, f64))> {
+    let mut out = Vec::new();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a.0 <= x_max && b.0 <= x_max {
+            out.push((a, b));
+        } else if a.0 <= x_max {
+            let t = (x_max - a.0) / (b.0 - a.0);
+            let cut = (x_max, a.1 + (b.1 - a.1) * t);
+            if cut.0 - a.0 > f64::EPSILON {
+                out.push((a, cut));
+            }
+        }
+    }
+    out
+}
 
 /// 滑条轨道线宽（chameleon pen width 4）。
 pub const SLIDER_GROOVE_HEIGHT: f64 = 4.0;
@@ -211,6 +332,96 @@ pub fn slider_tick_x(index: usize, count: usize, length: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
+// 手柄 spring 与值气泡真值（T5；纯函数，单测锚点）
+// ---------------------------------------------------------------------------
+
+/// 手柄内径系数——静止（Fluent `sliderInnerRadius` 默认分支 ≈L677）。
+pub const SLIDER_HANDLE_FACTOR_REST: f64 = 0.55;
+/// 手柄内径系数——悬停（`insideHandle`）。
+pub const SLIDER_HANDLE_FACTOR_HOVER: f64 = 0.70;
+/// 手柄内径系数——按下（`State_Sunken`）。
+pub const SLIDER_HANDLE_FACTOR_PRESSED: f64 = 0.40;
+/// 手柄 spring 的时长真值（Fluent CC_Slider 过渡 `setDuration(300)`；QNumber
+/// StyleAnimation 存值续播 ≈ spring 重定向，按 motion 契约落 spring）。
+pub const SLIDER_HANDLE_SPRING_MS: u64 = 300;
+
+/// 手柄缩放系数（Fluent 内圆动效映射到 DTK 实心柄：静止观感不变 = 1.0）。
+///
+/// 系数归一到静止：悬停 0.70/0.55 ≈ 1.27、按下 0.40/0.55 ≈ 0.73；禁用恒 1.0。
+/// 上游按下分支优先于悬停（`sliderInnerRadius` 先查 `State_Sunken`）。
+pub fn slider_handle_scale(pressed: bool, hovered: bool, disabled: bool) -> f64 {
+    if disabled {
+        return 1.0;
+    }
+    let factor = if pressed {
+        SLIDER_HANDLE_FACTOR_PRESSED
+    } else if hovered {
+        SLIDER_HANDLE_FACTOR_HOVER
+    } else {
+        SLIDER_HANDLE_FACTOR_REST
+    };
+    factor / SLIDER_HANDLE_FACTOR_REST
+}
+
+/// 手柄矩形命中（Fluent `isInsideHandle = activeSubControls == SC_SliderHandle`）。
+///
+/// 命中区 = 静止柄矩形（含 4px 边距定位，与绘制一致）。
+pub fn slider_point_in_handle(x: f64, y: f64, along: f64, vertical: bool, metrics: SliderMetrics) -> bool {
+    let (left, top, w, h) = if vertical {
+        (SLIDER_MARGIN, along, metrics.thickness, metrics.handle_len)
+    } else {
+        (along, SLIDER_MARGIN, metrics.handle_len, metrics.thickness)
+    };
+    x >= left && x <= left + w && y >= top && y <= top + h
+}
+
+/// 值气泡圆角（DSlider `setFramRadius(PM_FrameRadius)`：紧凑 6 / 普通 8）。
+pub fn slider_tip_radius_for(mode: SizeMode) -> f64 {
+    match mode {
+        SizeMode::Compact => 6.0,
+        _ => 8.0,
+    }
+}
+
+/// 值气泡内容边距（DFloatingWidget Polish `setContentsMargins(PM_FloatingWidget
+/// ShadowMargins)`：紧凑 3 / 普通 6，复用 floating.rs 规格）。
+pub fn slider_tip_padding_for(mode: SizeMode) -> f64 {
+    crate::floating::floating_shadow_margins_for(mode)
+}
+
+/// 值气泡文本字号（DSlider 内部 DLabel 缺省字体 14px）。
+pub const SLIDER_TIP_FONT_SIZE: f64 = 14.0;
+/// 值气泡文本行高（14px 中文字体 QFontMetrics.height ≈ 21，×1.5）。
+pub const SLIDER_TIP_LINE_HEIGHT: f64 = 21.0;
+
+/// 值气泡尺寸（CT_FloatingWidget：`w = 2m + max(2r, text_w + r)`、
+/// `h = 2m + max(2r, line_h)`；m = [`slider_tip_padding_for`]、r = 圆角）。
+pub fn slider_tip_size(text_width: f64, mode: SizeMode) -> (f64, f64) {
+    let m = slider_tip_padding_for(mode);
+    let r = slider_tip_radius_for(mode);
+    (
+        2.0 * m + (2.0 * r).max(text_width + r),
+        2.0 * m + (2.0 * r).max(SLIDER_TIP_LINE_HEIGHT),
+    )
+}
+
+/// 值气泡 x（`dslider.cpp` `updtateTool`：贴手柄中心，钳
+/// `[−(m−1), 行宽 − 宽 + (m−1)]`——Qt 的 shadowMarge = 阴影边距 − 1）。
+pub fn slider_tip_offset_x(handle_center: f64, tip_width: f64, slider_width: f64, margin: f64) -> f64 {
+    let m = (margin - 1.0).max(0.0);
+    (handle_center - tip_width / 2.0).clamp(-m, slider_width - tip_width + m)
+}
+
+/// 值气泡文本（QSlider/DSlider 为 int 语义：整数直接显示；连续值退一位小数）。
+pub fn slider_tip_text(value: f64) -> String {
+    if (value - value.round()).abs() < f64::EPSILON {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{:.1}", value)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 调色板辅助
 // ---------------------------------------------------------------------------
 
@@ -286,7 +497,7 @@ impl SwitchButton {
 }
 
 impl RenderOnce for SwitchButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dark = cx.dtk_is_dark();
         let p = cx.dtk_palette().clone();
         let mode = cx.dtk_theme().size_mode();
@@ -294,25 +505,73 @@ impl RenderOnce for SwitchButton {
         let (hw, hh) = switch_handle_size_for(mode);
         let radius = crate::sizemode::frame_radius(mode);
         let checked = self.checked;
+        let disabled = self.disabled;
 
         let groove_color = switch_groove_color(dark);
-        let handle_color = if self.disabled {
+        let handle_color = if disabled {
             role_color(&p, true, if checked { Role::Highlight } else { Role::ButtonText })
         } else if checked {
             p.highlight()
         } else {
             switch_handle_off_color(dark)
         };
-        // 静态绘制：未选贴轨道左缘，选中贴右缘（SE_SwitchButtonHandle moveLeft/moveRight）
-        let hx = if checked { gw - hw } else { 0.0 };
+
+        // T39 拖动/悬停状态：RenderOnce 无法持态，键控实体承载（use_keyed_state 的
+        // 实体由当前视图 observe，事件回调 update + notify 即重绘；menu/分栏同款）。
+        let drag_state = window.use_keyed_state(
+            child_id(&self.id, "switch-drag"),
+            cx,
+            |_, _| SwitchDragState::default(),
+        );
+        let (hovered, pressed, dragging, drag_pos) = {
+            let s = drag_state.read(cx);
+            let hovered = s.hovered && !disabled;
+            let pressed = s.phase != SwitchDragPhase::Idle && !disabled;
+            (hovered, pressed, s.phase == SwitchDragPhase::Dragging, s.position)
+        };
+        // 拇指目标：拖动中直取指针位置；否则 checked 端点。Fluent `_q_thumb_pos`。
+        let pos_target = if dragging { drag_pos } else if checked { 1.0 } else { 0.0 };
+        // 本次绘制出的位置（prepaint 期由 spring 闭包回写，按下命中测试用）。
+        let painted_pos = Rc::new(Cell::new(pos_target));
+
+        let travel = switch_thumb_travel(gw, hw);
+        let thumb_spring = div().absolute().inset_0().with_spring(
+            child_id(&self.id, "thumb-pos"),
+            SpringAnimation::new(if dragging { spring_drag() } else { spring_micro() })
+                .to(pos_target as f32)
+                .from(pos_target as f32),
+            {
+                let painted = painted_pos.clone();
+                move |el, pos: f32| {
+                    painted.set(pos);
+                    let w = switch_thumb_width(hw, hovered, pressed);
+                    let x = SWITCH_FOCUS_RESERVE + switch_thumb_x(pos as f64, gw, hw, hovered, pressed);
+                    el.child(
+                        div()
+                            .absolute()
+                            .left(px(x as f32))
+                            .top(px(SWITCH_FOCUS_RESERVE as f32))
+                            .w(px(w as f32))
+                            .h(px(hh as f32))
+                            .rounded(px(radius as f32))
+                            .bg(handle_color.to_hsla()),
+                    )
+                }
+            },
+        );
+
+        // 控件 bounds（按下命中测试：指针局部坐标 → 拇指矩形）。
+        let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
+        let bounds_prepaint = bounds.clone();
+
         let a11y_id = a11y::id("switch", &self.id.to_string());
         let label = self
             .label
             .clone()
             .unwrap_or_else(|| a11y::label(a11y::KEY_SWITCH));
 
-        div()
-            .id(self.id)
+        let mut root = div()
+            .id(self.id.clone())
             .a11y_role(a11y::Role::Switch)
             .a11y_id(a11y_id)
             .a11y_label(label)
@@ -320,13 +579,14 @@ impl RenderOnce for SwitchButton {
             .relative()
             .w(px((gw + SWITCH_FOCUS_RESERVE * 2.0) as f32))
             .h(px((gh + SWITCH_FOCUS_RESERVE * 2.0) as f32))
-            .when(self.disabled, |d| d.cursor_default())
-            .when(!self.disabled, |d| {
-                d.cursor_pointer()
-                    .when_some(self.on_change, |d, cb| {
-                        d.on_click(move |_, w, cx| cb(&!checked, w, cx))
-                    })
-            })
+            .child(
+                canvas(
+                    move |b: Bounds<Pixels>, _, _| bounds_prepaint.set(b),
+                    |_, _, _, _| (),
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 div()
                     .absolute()
@@ -337,16 +597,130 @@ impl RenderOnce for SwitchButton {
                     .rounded(px(radius as f32))
                     .bg(groove_color.to_hsla()),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(px((SWITCH_FOCUS_RESERVE + hx) as f32))
-                    .top(px(SWITCH_FOCUS_RESERVE as f32))
-                    .w(px(hw as f32))
-                    .h(px(hh as f32))
-                    .rounded(px(radius as f32))
-                    .bg(handle_color.to_hsla()),
-            )
+            .child(thumb_spring);
+
+        if !disabled {
+            let hover_state = drag_state.clone();
+            let down_state = drag_state.clone();
+            let move_state = drag_state.clone();
+            let up_state = drag_state.clone();
+            let up_out_state = drag_state.clone();
+            let bounds_down = bounds.clone();
+            let painted_down = painted_pos.clone();
+            let drag_id = child_id(&self.id, "thumb-drag");
+            let drag_id_move = drag_id.clone();
+            let on_change_up = self.on_change.clone();
+            let on_change_out = self.on_change.clone();
+            root = root
+                .cursor_pointer()
+                .on_hover(move |entered: &bool, _window, cx| {
+                    hover_state.update(cx, |s, cx| {
+                        if s.hovered != *entered {
+                            s.hovered = *entered;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _window, cx| {
+                    // 只有按在拇指上才进入拖动（Fluent thumbRect.contains）。
+                    let b = bounds_down.get();
+                    let lx = f64::from(event.position.x - b.origin.x) - SWITCH_FOCUS_RESERVE;
+                    let ly = f64::from(event.position.y - b.origin.y) - SWITCH_FOCUS_RESERVE;
+                    let pos = painted_down.get() as f64;
+                    let tx = switch_thumb_x(pos, gw, hw, true, false);
+                    let armed = lx >= tx
+                        && lx <= tx + switch_thumb_width(hw, true, false)
+                        && ly >= 0.0
+                        && ly <= hh;
+                    down_state.update(cx, |s, cx| {
+                        s.phase = if armed { SwitchDragPhase::Pressed } else { SwitchDragPhase::Idle };
+                        s.press_x = f32::from(event.position.x);
+                        s.press_pos = pos as f32;
+                        s.position = pos as f32;
+                        cx.notify();
+                    });
+                })
+                .on_drag(SwitchDrag(drag_id), |drag, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.new(|_| drag.clone())
+                })
+                .on_drag_move(move |event: &DragMoveEvent<SwitchDrag>, _window, cx| {
+                    if event.drag(cx).0 != drag_id_move {
+                        return;
+                    }
+                    move_state.update(cx, |s, cx| {
+                        if s.phase == SwitchDragPhase::Idle {
+                            return;
+                        }
+                        // gpui 已在超过 DRAG_THRESHOLD 后才派发拖拽，进入即 Dragging。
+                        s.phase = SwitchDragPhase::Dragging;
+                        let dx = f64::from(event.event.position.x) - f64::from(s.press_x);
+                        s.position =
+                            switch_drag_position(s.press_pos as f64, dx, travel) as f32;
+                        cx.notify();
+                    });
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    let committed = up_state.update(cx, |s, cx| {
+                        let dragged =
+                            (s.phase == SwitchDragPhase::Dragging).then_some(s.position);
+                        s.phase = SwitchDragPhase::Idle;
+                        cx.notify();
+                        dragged
+                    });
+                    if let (Some(pos), Some(cb)) = (committed, on_change_up.as_ref()) {
+                        cb(&switch_drag_commit(pos as f64), window, cx);
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                    let committed = up_out_state.update(cx, |s, cx| {
+                        let dragged =
+                            (s.phase == SwitchDragPhase::Dragging).then_some(s.position);
+                        s.phase = SwitchDragPhase::Idle;
+                        s.hovered = false;
+                        cx.notify();
+                        dragged
+                    });
+                    if let (Some(pos), Some(cb)) = (committed, on_change_out.as_ref()) {
+                        cb(&switch_drag_commit(pos as f64), window, cx);
+                    }
+                })
+                .when_some(self.on_change, |d, cb| {
+                    d.on_click(move |_, w, cx| cb(&!checked, w, cx))
+                });
+        }
+        root
+    }
+}
+
+/// 开关拖动/悬停状态（键控实体；RenderOnce 无法持态）。
+#[derive(Default)]
+struct SwitchDragState {
+    phase: SwitchDragPhase,
+    hovered: bool,
+    /// 按下时的指针窗口 x。
+    press_x: f32,
+    /// 按下时的拇指位置（0/1）。
+    press_pos: f32,
+    /// 拖动中的拇指位置 [0,1]。
+    position: f32,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SwitchDragPhase {
+    #[default]
+    Idle,
+    Pressed,
+    Dragging,
+}
+
+/// 二进制拖拽载荷（gpui 拖动会话需要 Render 视图作载荷；滑条同款）。
+#[derive(Clone)]
+struct SwitchDrag(ElementId);
+
+impl Render for SwitchDrag {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        Empty
     }
 }
 
@@ -506,52 +880,94 @@ fn checkbox_plain_indicator(
     .size(px(size as f32))
 }
 
-/// 复选框勾选态 18×18 图标（Highlight 圆角盒 + 白/黑对勾）。
+/// 复选框对勾折线（18 画布坐标：肘部在 (6.5,12.5)、尾端越出盒顶到右上角）。
+pub const CHECKBOX_CHECK_POINTS: [(f64, f64); 3] = [(3.5, 9.0), (6.5, 12.5), (15.5, 0.5)];
+
+/// 复选框勾选态的动画覆盖层：盒体 16→17 生长（圆角 2→5）+ 对勾自左向右裁剪揭示。
 ///
-/// 真值：主题 `checked` DCI 图标（20×20 蒙版）按 18×18 平滑缩放绘制，圆角盒
-/// 视觉上仅占 16×16（画布内偏 1px、半径 3），对勾尾部越出盒顶到右上角；
-/// 描边 1.7px、浅色主题白 88% / 深色主题黑，盒色 = Highlight（禁用取 Disabled 组）。
-fn checkbox_checked_indicator(p: &Palette, dark: bool, disabled: bool) -> impl IntoElement {
+/// `t` 由 [`spring_micro`] 驱动；取消勾选时调用方即时回未选态（Fluent 只对
+/// Off→On 起动画）。
+fn checkbox_checked_overlay(
+    p: &Palette,
+    dark: bool,
+    disabled: bool,
+    t: f64,
+) -> impl IntoElement {
     let accent = slider_accent(p, disabled);
     let mark = if dark {
         DtkColor::from_rgba8(0, 0, 0, 240)
     } else {
         DtkColor::from_rgba8(255, 255, 255, 225)
     };
-    let size = CHECKBOX_CHECKED_SIZE;
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let o = bounds.origin;
-            // DCI 图标按 20→18 平滑缩放，盒体实际约 17×17 @ (0,0.5)，半径 4；
-            // 用 path 填充（quad 的圆角在 18px 尺寸下几乎不外扩，path 才有真 AA）。
-            let bx = o.x + px(0.5);
-            let by = o.y + px(0.5);
-            let (bw, bh, br) = (px(17.), px(17.), px(5.));
-            let mut box_path = PathBuilder::fill();
-            box_path.move_to(point(bx + br, by));
-            box_path.line_to(point(bx + bw - br, by));
-            box_path.arc_to(point(br, br), px(0.), false, true, point(bx + bw, by + br));
-            box_path.line_to(point(bx + bw, by + bh - br));
-            box_path.arc_to(point(br, br), px(0.), false, true, point(bx + bw - br, by + bh));
-            box_path.line_to(point(bx + br, by + bh));
-            box_path.arc_to(point(br, br), px(0.), false, true, point(bx, by + bh - br));
-            box_path.line_to(point(bx, by + br));
-            box_path.arc_to(point(br, br), px(0.), false, true, point(bx + br, by));
-            box_path.close();
-            if let Ok(path) = box_path.build() {
-                window.paint_path(path, accent.to_hsla());
+            let t = t.clamp(0.0, 1.0);
+            if t <= 0.0 {
+                return;
             }
+            let o = bounds.origin;
+            // 盒体：未选 16×16 @1 半径 2 → 勾选图标 17×17 @0.5 半径 5。
+            let (bx, bs, br) = checkbox_check_box(t);
+            let mut box_path = PathBuilder::fill();
+            box_path.move_to(point(o.x + px((bx + br) as f32), o.y + px(bx as f32)));
+            box_path.line_to(point(o.x + px((bx + bs - br) as f32), o.y + px(bx as f32)));
+            box_path.arc_to(
+                point(px(br as f32), px(br as f32)),
+                px(0.),
+                false,
+                true,
+                point(o.x + px((bx + bs) as f32), o.y + px((bx + br) as f32)),
+            );
+            box_path.line_to(point(
+                o.x + px((bx + bs) as f32),
+                o.y + px((bx + bs - br) as f32),
+            ));
+            box_path.arc_to(
+                point(px(br as f32), px(br as f32)),
+                px(0.),
+                false,
+                true,
+                point(o.x + px((bx + bs - br) as f32), o.y + px((bx + bs) as f32)),
+            );
+            box_path.line_to(point(o.x + px((bx + br) as f32), o.y + px((bx + bs) as f32)));
+            box_path.arc_to(
+                point(px(br as f32), px(br as f32)),
+                px(0.),
+                false,
+                true,
+                point(o.x + px(bx as f32), o.y + px((bx + bs - br) as f32)),
+            );
+            box_path.line_to(point(o.x + px(bx as f32), o.y + px((bx + br) as f32)));
+            box_path.arc_to(
+                point(px(br as f32), px(br as f32)),
+                px(0.),
+                false,
+                true,
+                point(o.x + px((bx + br) as f32), o.y + px(bx as f32)),
+            );
+            box_path.close();
+            let mut fill = accent.to_hsla();
+            fill.a *= t as f32;
+            if let Ok(path) = box_path.build() {
+                window.paint_path(path, fill);
+            }
+            // 对勾：Fluent setClipRect 语义，裁切宽 = 指示器宽 × t。
+            let x_max = 1.0 + CHECKBOX_INDICATOR_SIZE * t;
             let mut path = PathBuilder::stroke(px(1.6));
-            path.move_to(point(o.x + px(3.5), o.y + px(9.0)));
-            path.line_to(point(o.x + px(6.5), o.y + px(12.5)));
-            path.line_to(point(o.x + px(15.5), o.y + px(0.5)));
+            for ((ax, ay), (bx2, by2)) in clip_polyline_x(&CHECKBOX_CHECK_POINTS, x_max) {
+                path.move_to(point(o.x + px(ax as f32), o.y + px(ay as f32)));
+                path.line_to(point(o.x + px(bx2 as f32), o.y + px(by2 as f32)));
+            }
             if let Ok(path) = path.build() {
                 window.paint_path(path, mark.to_hsla());
             }
         },
     )
-    .size(px(size as f32))
+    .size(px(CHECKBOX_CHECKED_SIZE as f32))
+    .absolute()
+    .left_0()
+    .top_0()
 }
 
 impl RenderOnce for CheckBox {
@@ -561,15 +977,27 @@ impl RenderOnce for CheckBox {
         let checked = self.state == TriState::Checked;
         let partial = self.state == TriState::PartiallyChecked;
         let disabled = self.disabled;
+        let check_target = if checked { 1.0 } else { 0.0 };
 
+        let overlay_palette = p.clone();
         let indicator = div()
             .relative()
             .size(px(CHECKBOX_CHECKED_SIZE as f32))
-            .child(if checked {
-                checkbox_checked_indicator(&p, dark, disabled).into_any_element()
-            } else {
-                checkbox_plain_indicator(&p, dark, disabled, partial).into_any_element()
-            });
+            .child(checkbox_plain_indicator(&p, dark, disabled, partial))
+            .child(div().absolute().inset_0().with_spring(
+                child_id(&self.id, "check"),
+                SpringAnimation::new(spring_micro())
+                    .to(check_target as f32)
+                    .from(check_target as f32),
+                move |el, t: f32| {
+                    if !checked {
+                        return el;
+                    }
+                    el.child(
+                        checkbox_checked_overlay(&overlay_palette, dark, disabled, t as f64),
+                    )
+                },
+            ));
 
         let text_color = role_color(&p, disabled, Role::WindowText);
         let toggled = match self.state {
@@ -651,9 +1079,8 @@ impl RadioButton {
     }
 }
 
-/// 单选指示器：选中 = 16 实心圆环（内圆 8 白/黑）；未选 = 1px WindowText 圆环。
-fn radio_indicator(p: &Palette, dark: bool, disabled: bool, checked: bool) -> impl IntoElement {
-    let accent = slider_accent(p, disabled);
+/// 单选未选指示器：内圆填充（dark 黑 50%），再画 1px WindowText 圆环（内缩 1px，半径 7）。
+fn radio_plain_indicator(p: &Palette, dark: bool, disabled: bool) -> impl IntoElement {
     // 禁用圆环实测（探针 t39）：1px 笔宽 50% 覆盖下 light 需 α120、dark 需 α42，
     // 与 Disabled 组 WindowText 的合成结果不同（Qt 侧 alpha 处理见 known-issues）。
     let border = if disabled {
@@ -665,6 +1092,62 @@ fn radio_indicator(p: &Palette, dark: bool, disabled: bool, checked: bool) -> im
     } else {
         role_color(p, disabled, Role::WindowText)
     };
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let o = bounds.origin;
+            let c = (RADIO_INDICATOR_SIZE / 2.0) as f32;
+            let center = point(o.x + px(c), o.y + px(c));
+            let fill = if dark {
+                DtkColor::rgba(0.0, 0.0, 0.0, 0.5)
+            } else {
+                DtkColor::rgba(0.0, 0.0, 0.0, 0.0)
+            };
+            let mut disc = PathBuilder::fill();
+            disc.move_to(point(center.x - px(7.), center.y));
+            disc.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x + px(7.), center.y));
+            disc.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x - px(7.), center.y));
+            disc.close();
+            if let Ok(path) = disc.build() {
+                window.paint_path(path, fill.to_hsla());
+            }
+            let mut ring = PathBuilder::stroke(px(1.));
+            ring.move_to(point(center.x - px(7.), center.y));
+            ring.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x + px(7.), center.y));
+            ring.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x - px(7.), center.y));
+            ring.close();
+            if let Ok(path) = ring.build() {
+                window.paint_path(path, border.to_hsla());
+            }
+        },
+    )
+    .size(px(RADIO_INDICATOR_SIZE as f32))
+}
+
+/// 单选选中底：16 实心 accent 圆（内圆孔由动画层叠加，见 [`radio_inner_hole`]）。
+fn radio_checked_disc(p: &Palette, disabled: bool) -> impl IntoElement {
+    let accent = slider_accent(p, disabled);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let o = bounds.origin;
+            let c = (RADIO_INDICATOR_SIZE / 2.0) as f32;
+            let center = point(o.x + px(c), o.y + px(c));
+            let mut outer = PathBuilder::fill();
+            outer.move_to(point(center.x - px(8.), center.y));
+            outer.arc_to(point(px(8.), px(8.)), px(0.), false, true, point(center.x + px(8.), center.y));
+            outer.arc_to(point(px(8.), px(8.)), px(0.), false, true, point(center.x - px(8.), center.y));
+            outer.close();
+            if let Ok(path) = outer.build() {
+                window.paint_path(path, accent.to_hsla());
+            }
+        },
+    )
+    .size(px(RADIO_INDICATOR_SIZE as f32))
+}
+
+/// 单选选中内圆（白/黑孔）：半径 `r` 由 spring 驱动（Fluent `_q_inner_radius`）。
+fn radio_inner_hole(dark: bool, r: f64) -> impl IntoElement {
     let inner = if dark {
         DtkColor::rgba(0.0, 0.0, 0.0, 1.0)
     } else {
@@ -673,54 +1156,27 @@ fn radio_indicator(p: &Palette, dark: bool, disabled: bool, checked: bool) -> im
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
+            if r <= 0.0 {
+                return;
+            }
             let o = bounds.origin;
             let c = (RADIO_INDICATOR_SIZE / 2.0) as f32;
             let center = point(o.x + px(c), o.y + px(c));
-            if checked {
-                // 外圆 Highlight 实心（padding = ceil(16/2/2) = 4 → 内圆 8）
-                let mut outer = PathBuilder::fill();
-                outer.move_to(point(center.x - px(8.), center.y));
-                outer.arc_to(point(px(8.), px(8.)), px(0.), false, true, point(center.x + px(8.), center.y));
-                outer.arc_to(point(px(8.), px(8.)), px(0.), false, true, point(center.x - px(8.), center.y));
-                outer.close();
-                if let Ok(path) = outer.build() {
-                    window.paint_path(path, accent.to_hsla());
-                }
-                let mut hole = PathBuilder::fill();
-                hole.move_to(point(center.x - px(4.), center.y));
-                hole.arc_to(point(px(4.), px(4.)), px(0.), false, true, point(center.x + px(4.), center.y));
-                hole.arc_to(point(px(4.), px(4.)), px(0.), false, true, point(center.x - px(4.), center.y));
-                hole.close();
-                if let Ok(path) = hole.build() {
-                    window.paint_path(path, inner.to_hsla());
-                }
-            } else {
-                // 内圆填充（dark 黑 50%），再画 1px WindowText 圆环（内缩 1px，半径 7）
-                let fill = if dark {
-                    DtkColor::rgba(0.0, 0.0, 0.0, 0.5)
-                } else {
-                    DtkColor::rgba(0.0, 0.0, 0.0, 0.0)
-                };
-                let mut disc = PathBuilder::fill();
-                disc.move_to(point(center.x - px(7.), center.y));
-                disc.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x + px(7.), center.y));
-                disc.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x - px(7.), center.y));
-                disc.close();
-                if let Ok(path) = disc.build() {
-                    window.paint_path(path, fill.to_hsla());
-                }
-                let mut ring = PathBuilder::stroke(px(1.));
-                ring.move_to(point(center.x - px(7.), center.y));
-                ring.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x + px(7.), center.y));
-                ring.arc_to(point(px(7.), px(7.)), px(0.), false, true, point(center.x - px(7.), center.y));
-                ring.close();
-                if let Ok(path) = ring.build() {
-                    window.paint_path(path, border.to_hsla());
-                }
+            let rr = px(r as f32);
+            let mut hole = PathBuilder::fill();
+            hole.move_to(point(center.x - rr, center.y));
+            hole.arc_to(point(rr, rr), px(0.), false, true, point(center.x + rr, center.y));
+            hole.arc_to(point(rr, rr), px(0.), false, true, point(center.x - rr, center.y));
+            hole.close();
+            if let Ok(path) = hole.build() {
+                window.paint_path(path, inner.to_hsla());
             }
         },
     )
     .size(px(RADIO_INDICATOR_SIZE as f32))
+    .absolute()
+    .left_0()
+    .top_0()
 }
 
 impl RenderOnce for RadioButton {
@@ -728,18 +1184,48 @@ impl RenderOnce for RadioButton {
         let dark = cx.dtk_is_dark();
         let p = cx.dtk_palette().clone();
         let disabled = self.disabled;
+        let checked = self.checked;
         let text_color = role_color(&p, disabled, Role::WindowText);
 
-        let indicator = radio_indicator(&p, dark, disabled, self.checked);
-        let checked = self.checked;
+        // T39：内圆半径目标 = Fluent radioButtonInnerRadius 状态表（悬停/按下跟踪
+        // 走元素键控布尔，事件回调写 flags + refresh）。
+        let hovered = !disabled && read_flag(&self.id, "hover", cx);
+        let pressed = !disabled && read_flag(&self.id, "pressed", cx);
+        let inner_target = radio_inner_radius_target(
+            checked,
+            hovered,
+            pressed,
+            RADIO_INDICATOR_SIZE / 2.0,
+        );
+        let indicator = div()
+            .relative()
+            .size(px(RADIO_INDICATOR_SIZE as f32))
+            .child(if checked {
+                radio_checked_disc(&p, disabled).into_any_element()
+            } else {
+                radio_plain_indicator(&p, dark, disabled).into_any_element()
+            })
+            .child(div().absolute().inset_0().with_spring(
+                child_id(&self.id, "inner"),
+                SpringAnimation::new(spring_micro())
+                    .to(inner_target as f32)
+                    .from(inner_target as f32),
+                move |el, r: f32| {
+                    if !checked {
+                        return el;
+                    }
+                    el.child(radio_inner_hole(dark, r as f64))
+                },
+            ));
+
         let a11y_id = a11y::id("radio", &self.id.to_string());
         let label = self.label.clone();
         let a11y_label = label
             .clone()
             .unwrap_or_else(|| a11y::label(a11y::KEY_RADIO));
 
-        div()
-            .id(self.id)
+        let root = div()
+            .id(self.id.clone())
             .a11y_role(a11y::Role::RadioButton)
             .a11y_id(a11y_id)
             .a11y_label(a11y_label)
@@ -748,13 +1234,6 @@ impl RenderOnce for RadioButton {
             .items_center()
             .h(px(SELECTOR_ROW_HEIGHT as f32))
             .pl(px(SELECTOR_LEFT_INSET as f32))
-            .when(disabled, |d| d.cursor_default())
-            .when(!disabled, |d| {
-                d.cursor_pointer()
-                    .when_some(self.on_change, |d, cb| {
-                        d.on_click(move |_, w, cx| cb(&true, w, cx))
-                    })
-            })
             .child(indicator)
             .children(label.map(|l| {
                 div()
@@ -762,7 +1241,32 @@ impl RenderOnce for RadioButton {
                     .text_size(px(16.))
                     .text_color(text_color.to_hsla())
                     .child(l)
-            }))
+            }));
+        if disabled {
+            root.cursor_default()
+        } else {
+            let hover_id = self.id.clone();
+            let down_id = self.id.clone();
+            let up_id = self.id.clone();
+            let out_id = self.id.clone();
+            root.cursor_pointer()
+                .on_hover(move |entered: &bool, window, cx| {
+                    set_flag(&hover_id, "hover", *entered, window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    set_flag(&down_id, "pressed", true, window, cx)
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    set_flag(&up_id, "pressed", false, window, cx)
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                    set_flag(&out_id, "pressed", false, window, cx);
+                    set_flag(&out_id, "hover", false, window, cx);
+                })
+                .when_some(self.on_change, |d, cb| {
+                    d.on_click(move |_, w, cx| cb(&true, w, cx))
+                })
+        }
     }
 }
 
@@ -799,6 +1303,10 @@ pub struct Slider {
     ticks: usize,
     icons: bool,
     disabled: bool,
+    /// 值气泡（拖动/悬浮显示；DSlider::setTipValue 语义）。
+    tip: bool,
+    /// 值文本格式化（缺省 [`slider_tip_text`]）。
+    tip_format: Option<Rc<dyn Fn(f64) -> String + 'static>>,
 }
 
 impl Slider {
@@ -812,6 +1320,8 @@ impl Slider {
             ticks: 0,
             icons: false,
             disabled: false,
+            tip: false,
+            tip_format: None,
         }
     }
 
@@ -849,6 +1359,18 @@ impl Slider {
         self
     }
 
+    /// 值气泡：拖动/悬浮时在行下方显示当前值（DSlider::setTipValue）。
+    pub fn tip_value(mut self, tip: bool) -> Self {
+        self.tip = tip;
+        self
+    }
+
+    /// 值文本格式化（缺省 [`slider_tip_text`]：整数 / 一位小数）。
+    pub fn tip_format(mut self, fmt: impl Fn(f64) -> String + 'static) -> Self {
+        self.tip_format = Some(Rc::new(fmt));
+        self
+    }
+
     fn handle_along(&self, ratio: f64, metrics: SliderMetrics) -> f64 {
         slider_handle_offset_for(
             ratio,
@@ -878,7 +1400,7 @@ impl Slider {
 }
 
 impl RenderOnce for Slider {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.dtk_palette().clone();
         let mode = cx.dtk_theme().size_mode();
         let metrics = SliderMetrics::for_mode(mode);
@@ -893,8 +1415,29 @@ impl RenderOnce for Slider {
         let icons_w = if has_icons { SLIDER_ICON_SIZE } else { 0.0 };
         let (outer_w, outer_h) = self.outer_size_for(mode);
 
+        // T5 交互态（RenderOnce 无法持态 → crate::flags 元素键控布尔；事件回调
+        // 写入 + window.refresh 重绘）：区域悬停（气泡显隐）/ 手柄命中（spring
+        // 目标）/ 拖拽中（按下即 sunken）。键 = 区域 id——判别串必须含 tip：
+        // 同 state 同几何的两根滑条（一根开气泡一根不开）完全可能，判别串漏
+        // tip 时 a11y NodeId（只按叶子 id 哈希）与 flags/spring 键三处同时撞车
+        // （T5 实测：--page Slider 启动即 panic Duplicate a11y node id）。
+        let inst = format!(
+            "{:?}-{}-{}-{}-{}-{}",
+            self.orientation, length as i32, self.ticks, self.icons, self.tip, self.disabled
+        );
+        let area_id = ElementId::from((
+            self.id.clone(),
+            SharedString::from(format!("area-{inst}")),
+        ));
+        let area_hover = !disabled && crate::flags::read_flag(&area_id, "area-hover", cx);
+        let handle_hover = !disabled && crate::flags::read_flag(&area_id, "handle-hover", cx);
+        let dragging = !disabled && crate::flags::read_flag(&area_id, "dragging", cx);
+        // 手柄 spring 目标（Fluent 系数归一：静止 1.0 / 悬停 1.27 / 按下 0.73）。
+        let scale_target = slider_handle_scale(dragging, handle_hover, disabled);
+
         let shade = slider_track_color(&p, disabled);
         let accent = slider_accent(&p, disabled);
+        let accent_normal = slider_accent(&p, false);
         let tick_color = slider_tick_color(&p, disabled);
         let tick_count = self.ticks;
         let icon_color = DtkColor::from_rgba8(
@@ -909,19 +1452,16 @@ impl RenderOnce for Slider {
         let area_bounds_prepaint = area_bounds.clone();
         let area_bounds_down = area_bounds.clone();
         let area_bounds_move = area_bounds.clone();
+        let area_bounds_hover = area_bounds.clone();
         let state_down = self.state.clone();
         let state_move = self.state.clone();
-        // 拖拽载荷 id 必须逐实例唯一（含方向/行程/刻度/图标）：gpui 的
+        // 拖拽载荷 id 必须逐实例唯一（含方向/行程/刻度/图标/气泡）：gpui 的
         // DragMoveEvent 会派发给全部同型 handler（非光标命中式），同 state
-        // 的多根滑条（gallery 里 plain/icons 共用、ticks/vertical 共用）若共用
-        // id，拖 A 时 B 的 handler 也会按自己的轴映射写共享 state——表现为
-        // 「垂直滑条水平拖也会动」。区域 id（area-*）本就逐实例唯一，直接复用。
+        // 的多根滑条若共用 id，拖 A 时 B 的 handler 也会按自己的轴映射写共享
+        // state——表现为「垂直滑条水平拖也会动」。判别串同 area_id（inst）。
         let drag_id = ElementId::from((
             self.id.clone(),
-            SharedString::from(format!(
-                "drag-{:?}-{}-{}-{}",
-                self.orientation, length as i32, self.ticks, self.icons
-            )),
+            SharedString::from(format!("drag-{inst}")),
         ));
         let drag_id_move = drag_id.clone();
 
@@ -939,14 +1479,70 @@ impl RenderOnce for Slider {
             )
         };
 
-        let mut area = div()
-            .id(ElementId::from((
+        // 绘制参数快照（spring 闭包逐帧复用；scale 为手柄 spring 插值系数）。
+        let paint = SliderPaint {
+            handle_along,
+            vertical,
+            has_ticks,
+            accent,
+            shade,
+            metrics,
+            length,
+        };
+
+        // 手柄层：启用的滑条走 with_spring（可中断重定向，静止不耗帧；T2 Dial
+        // 先例——Fluent QNumberStyleAnimation 存值续播 ≈ spring 重定向）；闭包内
+        // 新建 canvas 必须 `.absolute().inset_0()`（0×0 静默不画，T2 实测陷阱）。
+        let canvas_layer: AnyElement = if disabled {
+            canvas(
+                {
+                    let bounds = area_bounds_prepaint.clone();
+                    move |b: Bounds<Pixels>, _, _| bounds.set(b)
+                },
+                move |bounds, _, window, _| paint_slider(window, bounds, &paint, scale_target),
+            )
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .into_any_element()
+        } else {
+            let spring_id = ElementId::from((
                 self.id.clone(),
-                SharedString::from(format!(
-                    "area-{:?}-{}-{}-{}",
-                    self.orientation, length as i32, self.ticks, self.icons
-                )),
-            )))
+                SharedString::from(format!("handle-scale-{inst}")),
+            ));
+            div()
+                .absolute()
+                .inset_0()
+                .with_spring(
+                    spring_id,
+                    SpringAnimation::new(spring_standard())
+                        .to(scale_target as f32)
+                        .from(scale_target as f32),
+                    {
+                        let bounds_cell = area_bounds_prepaint.clone();
+                        move |el, animated: f32| {
+                            el.child(
+                                canvas(
+                                    {
+                                        let bounds = bounds_cell.clone();
+                                        move |b: Bounds<Pixels>, _, _| bounds.set(b)
+                                    },
+                                    move |bounds, _, window, _| {
+                                        paint_slider(window, bounds, &paint, animated as f64)
+                                    },
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                        }
+                    },
+                )
+                .into_any_element()
+        };
+
+        let mut area = div()
+            .id(area_id.clone())
             .a11y_role(a11y::Role::Slider)
             .a11y_id(a11y_id)
             .a11y_label(a11y_label)
@@ -961,79 +1557,20 @@ impl RenderOnce for Slider {
             .relative()
             .w(px(if vertical { metrics.row_height } else { length } as f32))
             .h(px(if vertical { length } else { metrics.row_height } as f32))
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        area_bounds_prepaint.set(bounds);
-                    },
-                    move |bounds, _, window, _| {
-                        let o = bounds.origin;
-                        let colored = !has_ticks;
-                        let center = handle_along + metrics.handle_len / 2.0;
-                        // 槽两端各让出柄长/2（chameleon CC_Slider：实色段起点 =
-                        // groove.left + rectHandle.width/2，灰段终点 = groove.right −
-                        // rectHandle.width/2；T63 官方示例垂直柄实测：灰段顶 =
-                        // groove.top + 10、柄下无槽）。
-                        let half = metrics.handle_len / 2.0;
-                        if vertical {
-                            // 下段（min 端，锚定底部）highlight；上段（锚定顶部）灰；
-                            // 带刻度时下段也灰（chameleon `_d_dtk_sldier_across` 分支）。
-                            paint_groove_segment(
-                                window,
-                                o,
-                                center,
-                                length - SLIDER_MARGIN - half,
-                                true,
-                                true,
-                                metrics.row_height,
-                                if colored { accent } else { shade },
-                            );
-                            paint_groove_segment(
-                                window,
-                                o,
-                                SLIDER_MARGIN + half,
-                                center,
-                                true,
-                                false,
-                                metrics.row_height,
-                                shade,
-                            );
-                        } else {
-                            paint_groove_segment(
-                                window,
-                                o,
-                                SLIDER_MARGIN + half,
-                                center,
-                                false,
-                                false,
-                                metrics.row_height,
-                                if colored { accent } else { shade },
-                            );
-                            paint_groove_segment(
-                                window,
-                                o,
-                                center,
-                                length - SLIDER_MARGIN - half,
-                                false,
-                                true,
-                                metrics.row_height,
-                                shade,
-                            );
-                        }
-                        paint_handle(window, o, handle_along, vertical, has_ticks, accent, metrics);
-                    },
-                )
-                .absolute()
-                .left_0()
-                .top_0()
-                .size_full(),
-            );
+            .child(canvas_layer);
 
         if !disabled {
             let orientation = self.orientation;
+            let area_id_down = area_id.clone();
+            let area_id_up = area_id.clone();
+            let area_id_up_out = area_id.clone();
+            let area_id_hover = area_id.clone();
+            let area_id_track = area_id.clone();
             area = area
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+                    // T5：按下即拖拽（QSlider 点击跳动 + sunken；spring pressed 分支）。
+                    crate::flags::set_flag(&area_id_down, "dragging", true, window, cx);
                     update_slider_from_position(
                         &state_down,
                         orientation,
@@ -1064,8 +1601,86 @@ impl RenderOnce for Slider {
                         window,
                         cx,
                     );
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &gpui_kit::MouseUpEvent, window, cx| {
+                    crate::flags::set_flag(&area_id_up, "dragging", false, window, cx);
+                })
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    move |_: &gpui_kit::MouseUpEvent, window, cx| {
+                        // 区域外松手（拖拽滑出后释放）：拖拽/悬停态一并清。
+                        crate::flags::set_flag(&area_id_up_out, "dragging", false, window, cx);
+                        crate::flags::set_flag(&area_id_up_out, "handle-hover", false, window, cx);
+                        crate::flags::set_flag(&area_id_up_out, "area-hover", false, window, cx);
+                    },
+                )
+                .on_hover(move |entered: &bool, window, cx| {
+                    crate::flags::set_flag(&area_id_hover, "area-hover", *entered, window, cx);
+                    if !*entered {
+                        // 拖拽中指针滑出：气泡随拖拽保持（dragging 仍真），手柄命中清除。
+                        crate::flags::set_flag(&area_id_hover, "handle-hover", false, window, cx);
+                    }
+                })
+                .on_mouse_move(move |event: &gpui_kit::MouseMoveEvent, window, cx| {
+                    let b = area_bounds_hover.get();
+                    if f64::from(b.size.width) <= 0.0 {
+                        return;
+                    }
+                    let (x, y) = (
+                        f64::from(event.position.x - b.origin.x),
+                        f64::from(event.position.y - b.origin.y),
+                    );
+                    let inside = slider_point_in_handle(x, y, handle_along, vertical, metrics);
+                    crate::flags::set_flag(&area_id_track, "handle-hover", inside, window, cx);
                 });
         }
+
+        // T5 值气泡（DSlider::setTipValue + DFloatingWidget 真值）：悬停/拖动时
+        // 显示在行下方；x 居中手柄并钳 [−(m−1), 行宽−宽+(m−1)]（updtateTool）；Highlight
+        // 底 + HighlightedText 文本 + PM_FrameRadius 圆角 + 1px hairline + T51
+        // 等效阴影；显隐即时（QWidget::show，无淡入）。
+        let show_tip = self.tip && !disabled && (area_hover || dragging);
+        let bubble = show_tip.then(|| {
+            let tip_text = match &self.tip_format {
+                Some(fmt) => fmt(value),
+                None => slider_tip_text(value),
+            };
+            let font_family = cx.dtk_font().effective_family();
+            let text_w = measure_text_width(window, &tip_text, &font_family, SLIDER_TIP_FONT_SIZE);
+            let (w, h) = slider_tip_size(text_w, mode);
+            let m = slider_tip_padding_for(mode);
+            let r = slider_tip_radius_for(mode);
+            // 垂直滑条：x 以行程区中心为基准（手柄横向居中），y 贴行程区底。
+            let (handle_center_x, slider_width_x) = if vertical {
+                (metrics.row_height / 2.0, metrics.row_height)
+            } else {
+                (handle_along + metrics.handle_len / 2.0, length)
+            };
+            let bx = slider_tip_offset_x(handle_center_x, w, slider_width_x, m);
+            let by = if vertical { length } else { metrics.row_height };
+            div()
+                .absolute()
+                .left(px(bx as f32))
+                .top(px(by as f32))
+                .w(px(w as f32))
+                .h(px(h as f32))
+                .rounded(px(r as f32))
+                .bg(accent_normal.to_hsla())
+                .border_1()
+                .border_color(floating_border_color(&p))
+                .shadow(vec![floating_box_shadow(mode)])
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(SLIDER_TIP_FONT_SIZE as f32))
+                        .line_height(px(SLIDER_TIP_LINE_HEIGHT as f32))
+                        .text_color(p.q(ColorGroup::Normal, Role::HighlightedText).to_hsla())
+                        .child(tip_text),
+                )
+        });
+        area = area.when_some(bubble, |d, layer| d.child(layer));
 
         // 刻度条带（水平下方 33px，垂直右侧未实现——collections 只用水平刻度）
         let ticks_layer = (has_ticks && !vertical).then(|| {
@@ -1180,6 +1795,103 @@ impl RenderOnce for Slider {
     }
 }
 
+/// 滑条绘制参数快照（RenderOnce 期采样，spring 闭包逐帧复用）。
+#[derive(Clone, Copy)]
+struct SliderPaint {
+    handle_along: f64,
+    vertical: bool,
+    has_ticks: bool,
+    accent: DtkColor,
+    shade: DtkColor,
+    metrics: SliderMetrics,
+    length: f64,
+}
+
+/// 画滑条本体：虚线槽两段 + 手柄（scale 为 T5 手柄 spring 缩放系数）。
+///
+/// 手柄绕柄心整体缩放（Fluent `sliderInnerRadius` 内圆动效映射到 DTK 实心柄，
+/// 见模块文档）；scale=1.0 即静止黄金观感，槽不受影响。
+fn paint_slider(window: &mut Window, bounds: Bounds<Pixels>, paint: &SliderPaint, scale: f64) {
+    let o = bounds.origin;
+    let SliderPaint { handle_along, vertical, has_ticks, accent, shade, metrics, length } = *paint;
+    let colored = !has_ticks;
+    let center = handle_along + metrics.handle_len / 2.0;
+    // 槽两端各让出柄长/2（chameleon CC_Slider：实色段起点 =
+    // groove.left + rectHandle.width/2，灰段终点 = groove.right −
+    // rectHandle.width/2；T63 官方示例垂直柄实测：灰段顶 =
+    // groove.top + 10、柄下无槽）。
+    let half = metrics.handle_len / 2.0;
+    if vertical {
+        // 下段（min 端，锚定底部）highlight；上段（锚定顶部）灰；
+        // 带刻度时下段也灰（chameleon `_d_dtk_sldier_across` 分支）。
+        paint_groove_segment(
+            window,
+            o,
+            center,
+            length - SLIDER_MARGIN - half,
+            true,
+            true,
+            metrics.row_height,
+            if colored { accent } else { shade },
+        );
+        paint_groove_segment(
+            window,
+            o,
+            SLIDER_MARGIN + half,
+            center,
+            true,
+            false,
+            metrics.row_height,
+            shade,
+        );
+    } else {
+        paint_groove_segment(
+            window,
+            o,
+            SLIDER_MARGIN + half,
+            center,
+            false,
+            false,
+            metrics.row_height,
+            if colored { accent } else { shade },
+        );
+        paint_groove_segment(
+            window,
+            o,
+            center,
+            length - SLIDER_MARGIN - half,
+            false,
+            true,
+            metrics.row_height,
+            shade,
+        );
+    }
+    if (scale - 1.0).abs() < f64::EPSILON {
+        paint_handle(window, o, handle_along, vertical, has_ticks, accent, metrics, 8.0);
+    } else {
+        let scaled = SliderMetrics {
+            handle_len: metrics.handle_len * scale,
+            thickness: metrics.thickness * scale,
+            row_height: metrics.row_height,
+        };
+        // 柄心不变：along = 柄心 − 缩放后柄长/2；圆角同比缩放保形状。
+        let along = center - scaled.handle_len / 2.0;
+        paint_handle(
+            window,
+            o,
+            along,
+            vertical,
+            has_ticks,
+            accent,
+            scaled,
+            HANDLE_RADIUS * scale,
+        );
+    }
+}
+
+/// 手柄圆角（PM_FrameRadius 普通 8；paint_slider 缩放分支按同比传入）。
+const HANDLE_RADIUS: f64 = 8.0;
+
 /// 画一段虚线轨道（a→b 沿主轴；`from_right` 时锚定 b 端）。
 fn paint_groove_segment(
     window: &mut Window,
@@ -1232,7 +1944,7 @@ fn paint_groove_segment(
     }
 }
 
-/// 画手柄（圆角矩形 / 带刻度尖角）。
+/// 画手柄（圆角矩形 / 带刻度尖角；radius 由调用方传，缩放分支按同比）。
 fn paint_handle(
     window: &mut Window,
     origin: Point<Pixels>,
@@ -1241,10 +1953,11 @@ fn paint_handle(
     ticks: bool,
     color: DtkColor,
     metrics: SliderMetrics,
+    radius: f64,
 ) {
     let len = metrics.handle_len;
     let thick = metrics.thickness;
-    let radius = 8.0;
+    let radius = radius.max(2.0);
     // 垂直柄 24 宽 × 20 高（水平 20×24 互换），水平方向留 margin 4。
     let (left, top, w, h) = if vertical {
         (SLIDER_MARGIN, along, thick, len)
@@ -1444,6 +2157,66 @@ mod tests {
     }
 
     #[test]
+    fn slider_handle_scale_matches_fluent_inner_radius() {
+        // Fluent sliderInnerRadius：0.55 静止 / 0.70 悬停 / 0.40 按下，归一到静止
+        assert!((slider_handle_scale(false, false, false) - 1.0).abs() < 1e-12);
+        assert!((slider_handle_scale(false, true, false) - 0.70 / 0.55).abs() < 1e-12);
+        assert!((slider_handle_scale(true, false, false) - 0.40 / 0.55).abs() < 1e-12);
+        // 按下优先于悬停（上游先查 State_Sunken）；禁用恒静止
+        assert!((slider_handle_scale(true, true, false) - 0.40 / 0.55).abs() < 1e-12);
+        assert_eq!(slider_handle_scale(true, true, true), 1.0);
+        // 时长真值（Fluent CC_Slider 过渡 setDuration(300)）
+        assert_eq!(SLIDER_HANDLE_SPRING_MS, 300);
+    }
+
+    #[test]
+    fn slider_handle_hit_rest_rect() {
+        let m = SliderMetrics { handle_len: 20.0, thickness: 24.0, row_height: 32.0 };
+        // 水平：柄 20×24 在 along=4 → x 4..24、y 4..28
+        assert!(slider_point_in_handle(4.0, 16.0, 4.0, false, m));
+        assert!(slider_point_in_handle(24.0, 4.0, 4.0, false, m));
+        assert!(!slider_point_in_handle(25.0, 16.0, 4.0, false, m));
+        assert!(!slider_point_in_handle(4.0, 29.0, 4.0, false, m));
+        // 垂直：柄 24×20 在 along=100 → x 4..28、y 100..120
+        assert!(slider_point_in_handle(16.0, 120.0, 100.0, true, m));
+        assert!(!slider_point_in_handle(3.0, 110.0, 100.0, true, m));
+    }
+
+    #[test]
+    fn slider_tip_geometry_matches_ct_floating_widget() {
+        assert_eq!(slider_tip_radius_for(SizeMode::Normal), 8.0);
+        assert_eq!(slider_tip_radius_for(SizeMode::Compact), 6.0);
+        let m = crate::floating::floating_shadow_margins_for(SizeMode::Normal);
+        // CT_FloatingWidget：w = 2m + max(2r, text_w + r)、h = 2m + max(2r, line_h)
+        let (w, h) = slider_tip_size(40.0, SizeMode::Normal);
+        assert_eq!(w, 2.0 * m + (2.0 * 8.0f64).max(40.0 + 8.0));
+        assert_eq!(h, 2.0 * m + (2.0 * 8.0f64).max(SLIDER_TIP_LINE_HEIGHT));
+        // 窄文本宽度由 2r 兜底
+        let (w, _) = slider_tip_size(2.0, SizeMode::Normal);
+        assert_eq!(w, 2.0 * m + 16.0);
+    }
+
+    #[test]
+    fn slider_tip_offset_clamps_with_qt_shadow_marge() {
+        // Qt updtateTool：shadowMarge = PM_FloatingWidgetShadowMargins − 1 = 5
+        assert_eq!(slider_tip_offset_x(100.0, 40.0, 200.0, 6.0), 80.0);
+        // 居中 x=−10 < 0 → 钳 −5
+        assert_eq!(slider_tip_offset_x(10.0, 40.0, 200.0, 6.0), -5.0);
+        // 居中 x=175 > 200−40+5=165 → 钳 165
+        assert_eq!(slider_tip_offset_x(195.0, 40.0, 200.0, 6.0), 165.0);
+    }
+
+    #[test]
+    fn slider_tip_text_int_semantics() {
+        // QSlider/DSlider int 语义：整数直显；连续值退一位小数
+        assert_eq!(slider_tip_text(50.0), "50");
+        assert_eq!(slider_tip_text(-3.0), "-3");
+        assert_eq!(slider_tip_text(0.0), "0");
+        assert_eq!(slider_tip_text(33.3), "33.3");
+        assert_eq!(slider_tip_text(7.34), "7.3");
+    }
+
+    #[test]
     fn tri_state_roundtrip() {
         assert_eq!(TriState::from(true), TriState::Checked);
         assert_eq!(TriState::from(false), TriState::Unchecked);
@@ -1455,5 +2228,121 @@ mod tests {
     fn icon_marker_compiles() {
         let icon = icons::DtkIcon::from_theme("search");
         assert_eq!(f64::from(icon.icon_size()), 16.0);
+    }
+
+    // ---- T39 选择器微动效 ----
+
+    #[test]
+    fn switch_thumb_travel_and_offset() {
+        // 普通轨道 50、柄 25 → 行程 25；紧凑 40/20 → 20
+        assert_eq!(switch_thumb_travel(50.0, 25.0), 25.0);
+        assert_eq!(switch_thumb_travel(40.0, 20.0), 20.0);
+        assert_eq!(switch_thumb_travel(20.0, 25.0), 0.0);
+        assert_eq!(switch_thumb_offset(0.0, 50.0, 25.0), 0.0);
+        assert_eq!(switch_thumb_offset(0.5, 50.0, 25.0), 12.5);
+        assert_eq!(switch_thumb_offset(1.0, 50.0, 25.0), 25.0);
+        // 位置钳 [0,1]
+        assert_eq!(switch_thumb_offset(-1.0, 50.0, 25.0), 0.0);
+        assert_eq!(switch_thumb_offset(2.0, 50.0, 25.0), 25.0);
+    }
+
+    #[test]
+    fn switch_drag_position_maps_pointer() {
+        // Fluent：position = pressPosition + dragDistance / thumbTravel
+        assert_eq!(switch_drag_position(0.0, 12.5, 25.0), 0.5);
+        assert_eq!(switch_drag_position(1.0, -25.0, 25.0), 0.0);
+        assert_eq!(switch_drag_position(0.0, 100.0, 25.0), 1.0);
+        assert_eq!(switch_drag_position(0.4, -100.0, 25.0), 0.0);
+        // 行程退化时按 1 计，不除零
+        assert_eq!(switch_drag_position(0.5, 0.5, 0.0), 1.0);
+    }
+
+    #[test]
+    fn switch_drag_commit_threshold() {
+        assert!(!switch_drag_commit(0.0));
+        assert!(!switch_drag_commit(0.499));
+        assert!(switch_drag_commit(0.5));
+        assert!(switch_drag_commit(1.0));
+    }
+
+    #[test]
+    fn switch_thumb_width_and_x_stay_in_groove() {
+        // 静止保持真值柄宽；悬停/按下微加宽，按下优先
+        assert_eq!(switch_thumb_width(25.0, false, false), 25.0);
+        assert_eq!(switch_thumb_width(25.0, true, false), 27.0);
+        assert_eq!(switch_thumb_width(25.0, false, true), 30.0);
+        assert_eq!(switch_thumb_width(25.0, true, true), 30.0);
+        // 静止两端与静态真值一致
+        assert_eq!(switch_thumb_x(0.0, 50.0, 25.0, false, false), 0.0);
+        assert_eq!(switch_thumb_x(1.0, 50.0, 25.0, false, false), 25.0);
+        // 加宽后贴边不越界（钳回轨道）
+        assert_eq!(switch_thumb_x(0.0, 50.0, 25.0, true, false), 0.0);
+        assert_eq!(switch_thumb_x(1.0, 50.0, 25.0, true, false), 23.0);
+        assert_eq!(switch_thumb_x(1.0, 50.0, 25.0, false, true), 20.0);
+        assert_eq!(switch_thumb_x(0.5, 50.0, 25.0, false, true), 10.0);
+    }
+
+    #[test]
+    fn radio_inner_radius_state_table() {
+        let outer = 8.0;
+        // Fluent radioButtonInnerRadius 分支顺序：按下 > 悬停(未选) > 悬停(选) > 选中 > 未选
+        assert!((radio_inner_radius_target(true, false, true, outer) - 3.2).abs() < 1e-12);
+        assert!((radio_inner_radius_target(true, true, true, outer) - 3.2).abs() < 1e-12);
+        assert_eq!(radio_inner_radius_target(false, true, false, outer), 0.0);
+        assert!((radio_inner_radius_target(true, true, false, outer) - outer / 1.8).abs() < 1e-12);
+        assert_eq!(radio_inner_radius_target(true, false, false, outer), 4.0);
+        assert_eq!(radio_inner_radius_target(false, false, false, outer), 0.0);
+    }
+
+    #[test]
+    fn checkbox_check_box_grows_to_icon() {
+        assert_eq!(checkbox_check_box(0.0), (1.0, 16.0, 2.0));
+        assert_eq!(checkbox_check_box(1.0), (0.5, 17.0, 5.0));
+        let (x, s, r) = checkbox_check_box(0.5);
+        assert_eq!((x, s, r), (0.75, 16.5, 3.5));
+        // 越界钳制
+        assert_eq!(checkbox_check_box(2.0), checkbox_check_box(1.0));
+        assert_eq!(checkbox_check_box(-1.0), checkbox_check_box(0.0));
+    }
+
+    #[test]
+    fn checkbox_check_clip_reveals_left_to_right() {
+        let pts = CHECKBOX_CHECK_POINTS;
+        assert!(clip_polyline_x(&pts, 0.0).is_empty());
+        assert!(clip_polyline_x(&pts, 3.5).is_empty());
+        // 首段中点
+        let segs = clip_polyline_x(&pts, 5.0);
+        assert_eq!(segs.len(), 1);
+        let ((ax, ay), (bx, by)) = segs[0];
+        assert_eq!((ax, ay), (3.5, 9.0));
+        assert!((bx - 5.0).abs() < 1e-12);
+        assert!((by - 10.75).abs() < 1e-12);
+        // 肘部：首段完整、第二段零长丢弃
+        let segs = clip_polyline_x(&pts, 6.5);
+        assert_eq!(segs, vec![((3.5, 9.0), (6.5, 12.5))]);
+        // 第二段中点：首段完整 + 第二段裁到一半
+        let segs = clip_polyline_x(&pts, 11.0);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0], ((3.5, 9.0), (6.5, 12.5)));
+        let ((ax, ay), (bx, by)) = segs[1];
+        assert_eq!((ax, ay), (6.5, 12.5));
+        assert!((bx - 11.0).abs() < 1e-12);
+        assert!((by - 6.5).abs() < 1e-12);
+        // 全揭示
+        assert_eq!(clip_polyline_x(&pts, 15.5), vec![((3.5, 9.0), (6.5, 12.5)), ((6.5, 12.5), (15.5, 0.5))]);
+        assert_eq!(clip_polyline_x(&pts, 99.0).len(), 2);
+    }
+
+    #[test]
+    fn selector_springs_are_critical_and_micro_is_quick() {
+        use crate::motion::spring_settle_ms;
+        // 两种弹簧都临界阻尼（无过冲）
+        assert!((spring_micro().canonical().1 - 1.0).abs() < 1e-6);
+        assert!((spring_drag().canonical().1 - 1.0).abs() < 1e-6);
+        let micro = spring_settle_ms(spring_micro(), 0.0, 1.0);
+        let drag = spring_settle_ms(spring_drag(), 0.0, 1.0);
+        // 150ms 处残余 <2%：感知时长贴近 Fluent 的 150ms，收敛上界 <400ms
+        assert!(micro > 100 && micro < 400, "micro settle = {micro}");
+        assert!(drag < micro, "drag {drag} < micro {micro}");
     }
 }

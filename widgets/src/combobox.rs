@@ -17,12 +17,38 @@
 //! - 关闭：`Up/Down/Home/End` 直接改选中项；`Space/Enter/F4` 打开；
 //! - 打开：`Up/Down/Home/End` 移动高亮；`Enter/Space` 确认并关闭；
 //!   `Escape` 关闭不确认。
+//!
+//! 弹出动效（A7/T7），真值来源 Fluent：
+//! - **高度揭示**：`comboboxpopupanimation_p.cpp`（`AnimationDuration = 300`，
+//!   `QVariantAnimation` + `QEasingCurve::OutCubic`——非 QNumberStyleAnimation，
+//!   缓动有效）：弹层窗口高度 1→终值生长、列表 view 贴生长边滑入。
+//!   等价 gpui 合成与 T1 menu 揭示同构（见 `menu.rs` 模块文档推导）：
+//!   `overflow_hidden` 容器高度 `combo_reveal_height` 生长 + 内容 absolute
+//!   贴生长边（向下开贴 bottom）。关闭不播揭示动画（同文件注释「关闭完全
+//!   交还 Qt」），弹层即时卸载。
+//! - **列表淡入**：proposal A7 口径，透明度 0→1 与揭示同步（300ms
+//!   OutCubic）。
+//! - **阴影**：`combo_popup_shadow` 挂在揭示容器上——Qt 弹层窗口阴影随
+//!   窗口高度生长，容器自身阴影不被自身 `overflow_hidden` 裁剪。
+//! - **箭头旋转 + 底边 Accent 线**（fluentui3style.cpp CC_ComboBox 动画区段
+//!   ≈L1889）：`QNumberStyleAnimation` 0↔180，300ms `InOutSine`、收起 180ms
+//!   （非 ExComboBox）；注意 `QNumberStyleAnimation::currentValue` 线性覆写
+//!   缓动（T3 教训），实际为**线性**时间。驱动两处绘制：箭头 Chevron
+//!   `painter->rotate(angle)`（180° 朝上）；非编辑组合框展开时底边
+//!   `inputUnderlineFocusedHeight = 2` px Accent 线经 `drawRoundedUnderline`
+//!   从中心向两侧展开（`expandProgress = angle / 180`，与 T8 line_edit
+//!   聚焦下划线同款机制）。动画 key 按开合代次（epoch）隔离，重开/收起
+//!   均从 t=0 重播；reduce_motion 由 gpui 动画层落终态（motion 契约）。
+//!
+//! 简化：弹层仅向下揭示（基础版即只向下定位；Fluent 的 opensAbove 需要窗口
+//! 坐标测量，超出本任务范围）。
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    canvas, deferred, div, point, px, App, Context, ElementId, Entity, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, MouseButton, PathBuilder, RenderOnce, SharedString, Window,
+    Animation, AnimationExt as _, canvas, deferred, div, point, px, App, Context, ElementId, Entity,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, PathBuilder, RenderOnce,
+    SharedString, Window,
 };
 
 use theme::color::DtkColor;
@@ -31,6 +57,7 @@ use theme::ActiveDtkTheme;
 
 use crate::a11y::{self, A11yExt as _};
 use crate::buttons::{BrushState, ButtonKind, button_geometry, resolve_button_colors};
+use crate::motion::{ease_out_cubic, effective_ms, ms};
 use crate::tabbar::measure_text_width;
 
 // ---------------------------------------------------------------------------
@@ -55,6 +82,48 @@ pub const COMBO_MAX_VISIBLE_ITEMS: usize = 10;
 pub const COMBO_DEFAULT_WIDTH: f64 = 200.0;
 /// 弹层圆角（PM_FrameRadius）。
 pub const COMBO_POPUP_RADIUS: f64 = 8.0;
+/// 弹层揭示 + 列表淡入时长（Fluent `comboboxpopupanimation_p.cpp`
+/// `AnimationDuration`，OutCubic——QVariantAnimation 缓动有效）。
+pub const COMBO_POPUP_REVEAL_MS: u64 = 300;
+/// 箭头旋转 / 底边 Accent 线展开时长（CC_ComboBox `QNumberStyleAnimation`
+/// 300ms；`currentValue` 线性覆写 → 实际线性时间）。
+pub const COMBO_FIELD_OPEN_MS: u64 = 300;
+/// 箭头旋转 / 底边线收起时长（Fluent：非 ExComboBox 收起加快到 180ms）。
+pub const COMBO_FIELD_CLOSE_MS: u64 = 180;
+/// 底边 Accent 线高度（Fluent `inputUnderlineFocusedHeight = 2`）。
+pub const COMBO_UNDERLINE_HEIGHT: f64 = 2.0;
+
+// ---------------------------------------------------------------------------
+// 动效数学（纯函数）
+// ---------------------------------------------------------------------------
+
+/// 揭示进度的可见高度：`full × ease_out_cubic(t)`（Fluent 遮罩/窗口高度
+/// 生长；内容贴生长边滑入，gpui 端等价合成见模块文档）。
+pub fn combo_reveal_height(full: f64, t: f32) -> f64 {
+    full * f64::from(ease_out_cubic(t))
+}
+
+/// 箭头旋转角（度，顺时针）：打开 0→180、收起 180→0
+/// （CC_ComboBox `angle = 180 × t` / `180 × (1−t)`）。
+pub fn combo_arrow_angle(open: bool, t: f32) -> f64 {
+    let t = (t.clamp(0.0, 1.0)) as f64;
+    if open { 180.0 * t } else { 180.0 * (1.0 - t) }
+}
+
+/// 底边 Accent 线几何 `(宽, 左缘偏移)`：从中心向两侧展开
+/// （`drawRoundedUnderline`：activeRect 居中，稳态 progress=1 覆盖全宽）。
+pub fn combo_underline_span(full_width: f64, progress: f64) -> (f64, f64) {
+    let progress = progress.clamp(0.0, 1.0);
+    let width = full_width * progress;
+    (width, (full_width - width) / 2.0)
+}
+
+/// 弹层自然高度：内边距 ×2 + 可见行数 × 行高 + 边框 1px ×2
+/// （与渲染结构逐项对应；空列表打不开，最少按 1 行计）。
+pub fn combo_popup_height(item_count: usize) -> f64 {
+    let rows = item_count.min(COMBO_MAX_VISIBLE_ITEMS).max(1);
+    2.0 * COMBO_POPUP_PADDING + rows as f64 * COMBO_ITEM_HEIGHT + 2.0
+}
 
 // ---------------------------------------------------------------------------
 // 纯逻辑模型（选中 / 开合 / 高亮 / 键盘）
@@ -69,6 +138,9 @@ pub struct ComboBoxModel {
     highlight: Option<usize>,
     /// 弹层滚动窗口的第一项下标（项数超过可见上限时生效）。
     popup_offset: usize,
+    /// 开合代次：每次开/合自增，作动画 key（重开/收起从 t=0 重播，
+    /// 不复用已收敛动画——menu.rs 同款教训）。
+    epoch: u64,
 }
 
 impl ComboBoxModel {
@@ -80,6 +152,7 @@ impl ComboBoxModel {
             open: false,
             highlight: None,
             popup_offset: 0,
+            epoch: 0,
         }
     }
 
@@ -121,10 +194,14 @@ impl ComboBoxModel {
         }
         self.items = items;
         if self.items.is_empty() {
+            let was_open = self.open;
             self.selected = 0;
             self.open = false;
             self.highlight = None;
             self.popup_offset = 0;
+            if was_open {
+                self.epoch += 1;
+            }
         } else {
             self.selected = self.selected.min(self.items.len() - 1);
             if self.open {
@@ -142,10 +219,14 @@ impl ComboBoxModel {
         if index >= self.items.len() {
             return false;
         }
+        let was_open = self.open;
         let changed = self.selected != index || self.open;
         self.selected = index;
         self.open = false;
         self.highlight = None;
+        if was_open {
+            self.epoch += 1;
+        }
         changed
     }
 
@@ -155,6 +236,7 @@ impl ComboBoxModel {
             return false;
         }
         self.open = open;
+        self.epoch += 1;
         self.highlight = open.then_some(self.selected);
         if open {
             self.show_index(self.selected);
@@ -211,6 +293,11 @@ impl ComboBoxModel {
     /// 弹层滚动窗口的第一项下标。
     pub fn popup_offset(&self) -> usize {
         self.popup_offset
+    }
+
+    /// 开合代次（动画 key：每次开/合自增）。
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     /// 弹层可滚动到的最大起始下标（不足一屏时为 0）。
@@ -380,7 +467,7 @@ impl RenderOnce for ComboBox {
         let dark = cx.dtk_is_dark();
         let family = cx.dtk_font().effective_family();
 
-        let (items, selected, open, highlight, popup_offset, focus, selected_text) = {
+        let (items, selected, open, highlight, popup_offset, focus, selected_text, epoch) = {
             let s = self.state.read(cx);
             let m = s.model();
             (
@@ -391,6 +478,7 @@ impl RenderOnce for ComboBox {
                 m.popup_offset(),
                 s.focus_handle(),
                 m.selected_text(),
+                m.epoch(),
             )
         };
 
@@ -418,6 +506,9 @@ impl RenderOnce for ComboBox {
         let focus_toggle = focus.clone();
         let state_row = self.state.clone();
         let id = self.id.clone();
+        let accent = p.highlight().to_hsla();
+        let field_width = self.width;
+        let field_anim_ms = if open { COMBO_FIELD_OPEN_MS } else { COMBO_FIELD_CLOSE_MS };
 
         let field = div()
             .id(self.id.clone())
@@ -465,32 +556,66 @@ impl RenderOnce for ComboBox {
                     .text_ellipsis()
                     .child(selected_text),
             )
-            // 箭头：右侧 40 宽区内居中画 10×5 下折线（SP_ArrowDown 近似）。
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        let cx_ = f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2.0;
-                        let cy_ = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
-                        let mut path = PathBuilder::stroke(px(1.5));
-                        path.move_to(point(px(cx_ - 5.0), px(cy_ - 2.5)));
-                        path.line_to(point(px(cx_), px(cy_ + 2.5)));
-                        path.line_to(point(px(cx_ + 5.0), px(cy_ - 2.5)));
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, text_color);
-                        }
-                    },
-                )
-                .absolute()
-                .right_0()
-                .top_0()
-                .w(px(COMBO_ARROW_WIDTH as f32))
-                .h(h),
+            // 底边 Accent 线随字段外框圆角裁剪（drawRoundedUnderline 语义）。
+            .overflow_hidden()
+            // 箭头旋转 + 底边线展开：CC_ComboBox 0↔180 过渡（开 300ms /
+            // 收 180ms；QNumberStyleAnimation currentValue 线性覆写 → 线性）。
+            .with_animation(
+                child_id(&id, SharedString::from(format!("field-{epoch}"))),
+                Animation::new(ms(effective_ms(field_anim_ms, cx))),
+                move |el, t| {
+                    let angle = combo_arrow_angle(open, t);
+                    let progress = angle / 180.0;
+                    let el = el.when(progress > 0.0, |el| {
+                        let (uw, ul) = combo_underline_span(field_width, progress);
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(ul as f32))
+                                .bottom_0()
+                                .w(px(uw as f32))
+                                .h(px(COMBO_UNDERLINE_HEIGHT as f32))
+                                .bg(accent),
+                        )
+                    });
+                    // 箭头：右侧 40 宽区内居中画 10×5 折线，按 angle 旋转
+                    // （180° 朝上，`painter->rotate(angle)` 等价）。
+                    el.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let cx_ =
+                                    f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2.0;
+                                let cy_ =
+                                    f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
+                                let (sin, cos) = (angle as f32).to_radians().sin_cos();
+                                let rot =
+                                    |dx: f32, dy: f32| (cx_ + dx * cos - dy * sin, cy_ + dx * sin + dy * cos);
+                                let (x0, y0) = rot(-5.0, -2.5);
+                                let (x1, y1) = rot(0.0, 2.5);
+                                let (x2, y2) = rot(5.0, -2.5);
+                                let mut path = PathBuilder::stroke(px(1.5));
+                                path.move_to(point(px(x0), px(y0)));
+                                path.line_to(point(px(x1), px(y1)));
+                                path.line_to(point(px(x2), px(y2)));
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, text_color);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .w(px(COMBO_ARROW_WIDTH as f32))
+                        .h(h),
+                    )
+                },
             );
 
         let popup = open.then(|| {
             let visible_rows = items.len().min(COMBO_MAX_VISIBLE_ITEMS);
             let offset = popup_offset.min(items.len().saturating_sub(COMBO_MAX_VISIBLE_ITEMS));
+            let popup_h = combo_popup_height(items.len());
             let state_scroll = self.state.clone();
             let rows = items
                 .iter()
@@ -539,6 +664,47 @@ impl RenderOnce for ComboBox {
                         })
                 });
 
+            // 列表淡入（0→1 与揭示同步）+ 内容贴生长边（向下开贴 bottom）：
+            // Fluent 揭示的等价合成——容器长高、内容随揭开边缘滑入
+            // （menu.rs 同构推导）；滚动指示相对内容层定位，揭示期被裁剪。
+            let fade = div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .w_full()
+                .p(px(COMBO_POPUP_PADDING as f32))
+                .flex()
+                .flex_col()
+                .with_animation(
+                    child_id(&id, SharedString::from(format!("fade-{epoch}"))),
+                    Animation::new(ms(effective_ms(COMBO_POPUP_REVEAL_MS, cx)))
+                        .with_easing(ease_out_cubic),
+                    move |el, t| el.opacity(t),
+                )
+                .children(rows)
+                .when(items.len() > COMBO_MAX_VISIBLE_ITEMS, |d| {
+                    let track = visible_rows as f64 * COMBO_ITEM_HEIGHT;
+                    let handle = (track * visible_rows as f64 / items.len() as f64)
+                        .max(24.0);
+                    let top = COMBO_POPUP_PADDING
+                        + (track - handle) * offset as f64
+                            / (items.len() - COMBO_MAX_VISIBLE_ITEMS) as f64;
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(4.))
+                            .top(px(top as f32))
+                            .w(px(4.))
+                            .h(px(handle as f32))
+                            .rounded(px(2.))
+                            .bg(p.frame_border().to_hsla()),
+                    )
+                });
+
+            // 揭示容器：高度 `combo_reveal_height` 0→popup_h（OutCubic 300ms）；
+            // 底色/边框/阴影挂容器随揭示生长（Qt 弹层窗口阴影随窗口高度
+            // 生长的等价；容器自身阴影不被自身 overflow_hidden 裁剪）。
+            // 超过一屏时滚轮滚动弹层本身，不能再把滚动传给下层的设置页。
             div()
                 .id(child_id(&id, "popup"))
                 .a11y_role(a11y::Role::ListBox)
@@ -547,15 +713,12 @@ impl RenderOnce for ComboBox {
                 .left_0()
                 .top(px(f32::from(h) + COMBO_POPUP_GAP as f32))
                 .w(px(popup_w as f32))
-                .p(px(COMBO_POPUP_PADDING as f32))
-                .flex()
-                .flex_col()
                 .rounded(px(COMBO_POPUP_RADIUS as f32))
                 .bg(p.window().to_hsla())
                 .border_1()
                 .border_color(p.frame_border().to_hsla())
                 .shadow(vec![combo_popup_shadow()])
-                // 超过一屏时滚轮滚动弹层本身，不能再把滚动传给下层的设置页。
+                .overflow_hidden()
                 .when(items.len() > COMBO_MAX_VISIBLE_ITEMS, |d| {
                     d.on_scroll(move |event, _, cx| {
                         let dy = match event.delta {
@@ -576,27 +739,13 @@ impl RenderOnce for ComboBox {
                         cx.stop_propagation();
                     })
                 })
-                // 右侧滚动指示：可见窗口在全部项中的位置（QComboBox 弹出列表
-                // 滚动条的精简版；弹层没有独立的状态条）。
-                .when(items.len() > COMBO_MAX_VISIBLE_ITEMS, |d| {
-                    let track = visible_rows as f64 * COMBO_ITEM_HEIGHT;
-                    let handle = (track * visible_rows as f64 / items.len() as f64)
-                        .max(24.0);
-                    let top = COMBO_POPUP_PADDING
-                        + (track - handle) * offset as f64
-                            / (items.len() - COMBO_MAX_VISIBLE_ITEMS) as f64;
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(4.))
-                            .top(px(top as f32))
-                            .w(px(4.))
-                            .h(px(handle as f32))
-                            .rounded(px(2.))
-                            .bg(p.frame_border().to_hsla()),
-                    )
-                })
-                .children(rows)
+                .child(fade)
+                .with_animation(
+                    child_id(&id, SharedString::from(format!("reveal-{epoch}"))),
+                    Animation::new(ms(effective_ms(COMBO_POPUP_REVEAL_MS, cx)))
+                        .with_easing(ease_out_cubic),
+                    move |el, t| el.h(px(combo_reveal_height(popup_h, t) as f32)),
+                )
         });
 
         div()
@@ -677,6 +826,11 @@ impl EditableComboBoxState {
 
     pub fn popup_offset(&self) -> usize {
         self.model.popup_offset()
+    }
+
+    /// 开合代次（动画 key：每次开/合自增）。
+    pub fn epoch(&self) -> u64 {
+        self.model.epoch()
     }
 
     pub fn scroll_popup(&mut self, delta: isize) -> bool {
@@ -761,7 +915,7 @@ impl EditableComboBox {
 
 impl RenderOnce for EditableComboBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (input, items, open, highlight, popup_offset, focus) = {
+        let (input, items, open, highlight, popup_offset, focus, epoch) = {
             let s = self.state.read(cx);
             (
                 s.input.clone(),
@@ -770,6 +924,7 @@ impl RenderOnce for EditableComboBox {
                 s.highlight(),
                 s.popup_offset(),
                 s.focus.clone(),
+                s.epoch(),
             )
         };
         let p = cx.dtk_palette().clone();
@@ -780,6 +935,7 @@ impl RenderOnce for EditableComboBox {
 
         let state_toggle = self.state.clone();
         let toggle_focus = input_focus.clone();
+        let field_anim_ms = if open { COMBO_FIELD_OPEN_MS } else { COMBO_FIELD_CLOSE_MS };
         let arrow = div()
             .id(child_id(&id, "arrow"))
             .w(px(COMBO_ARROW_WIDTH as f32))
@@ -797,22 +953,39 @@ impl RenderOnce for EditableComboBox {
                     }
                 });
             })
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        let cx_ = f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2.0;
-                        let cy_ = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
-                        let mut path = PathBuilder::stroke(px(1.5));
-                        path.move_to(point(px(cx_ - 5.0), px(cy_ - 2.5)));
-                        path.line_to(point(px(cx_), px(cy_ + 2.5)));
-                        path.line_to(point(px(cx_ + 5.0), px(cy_ - 2.5)));
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, text_color);
-                        }
-                    },
-                )
-                .size_full(),
+            // 箭头旋转：CC_ComboBox 0↔180（开 300ms / 收 180ms，线性——
+            // QNumberStyleAnimation currentValue 覆写；可编辑态无底边线）。
+            .with_animation(
+                child_id(&id, SharedString::from(format!("arrow-{epoch}"))),
+                Animation::new(ms(effective_ms(field_anim_ms, cx))),
+                move |el, t| {
+                    let angle = combo_arrow_angle(open, t);
+                    el.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let cx_ =
+                                    f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2.0;
+                                let cy_ =
+                                    f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
+                                let (sin, cos) = (angle as f32).to_radians().sin_cos();
+                                let rot =
+                                    |dx: f32, dy: f32| (cx_ + dx * cos - dy * sin, cy_ + dx * sin + dy * cos);
+                                let (x0, y0) = rot(-5.0, -2.5);
+                                let (x1, y1) = rot(0.0, 2.5);
+                                let (x2, y2) = rot(5.0, -2.5);
+                                let mut path = PathBuilder::stroke(px(1.5));
+                                path.move_to(point(px(x0), px(y0)));
+                                path.line_to(point(px(x1), px(y1)));
+                                path.line_to(point(px(x2), px(y2)));
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, text_color);
+                                }
+                            },
+                        )
+                        .size_full(),
+                    )
+                },
             );
 
         let field = crate::inputs::line_edit(&input, cx)
@@ -864,6 +1037,26 @@ impl RenderOnce for EditableComboBox {
                 });
 
             let state_scroll = self.state.clone();
+            let popup_h = combo_popup_height(items.len());
+            // 列表淡入 + 内容贴生长边（同基础版；模块文档「弹出动效」）。
+            let fade = div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .w_full()
+                .p(px(COMBO_POPUP_PADDING as f32))
+                .flex()
+                .flex_col()
+                .with_animation(
+                    child_id(&id, SharedString::from(format!("fade-{epoch}"))),
+                    Animation::new(ms(effective_ms(COMBO_POPUP_REVEAL_MS, cx)))
+                        .with_easing(ease_out_cubic),
+                    move |el, t| el.opacity(t),
+                )
+                .children(rows);
+
+            // 揭示容器：高度 0→popup_h（OutCubic 300ms），阴影/底色/边框随
+            // 容器生长。
             div()
                 .id(child_id(&id, "popup"))
                 .a11y_role(a11y::Role::ListBox)
@@ -871,14 +1064,12 @@ impl RenderOnce for EditableComboBox {
                 .left_0()
                 .top(px(f32::from(h) + COMBO_POPUP_GAP as f32))
                 .w(px(self.width as f32))
-                .p(px(COMBO_POPUP_PADDING as f32))
-                .flex()
-                .flex_col()
                 .rounded(px(COMBO_POPUP_RADIUS as f32))
                 .bg(p.window().to_hsla())
                 .border_1()
                 .border_color(p.frame_border().to_hsla())
                 .shadow(vec![combo_popup_shadow()])
+                .overflow_hidden()
                 .when(items.len() > COMBO_MAX_VISIBLE_ITEMS, |d| {
                     d.on_scroll(move |event, _, cx| {
                         let dy = match event.delta {
@@ -898,7 +1089,13 @@ impl RenderOnce for EditableComboBox {
                         cx.stop_propagation();
                     })
                 })
-                .children(rows)
+                .child(fade)
+                .with_animation(
+                    child_id(&id, SharedString::from(format!("reveal-{epoch}"))),
+                    Animation::new(ms(effective_ms(COMBO_POPUP_REVEAL_MS, cx)))
+                        .with_easing(ease_out_cubic),
+                    move |el, t| el.h(px(combo_reveal_height(popup_h, t) as f32)),
+                )
         });
 
         div()
@@ -1111,5 +1308,87 @@ mod tests {
         assert!(s.items().is_empty());
         assert_eq!(s.selected_text().as_ref(), "");
         assert!(!s.is_open());
+    }
+
+    #[test]
+    fn combobox_epoch_bumps_per_open_close_cycle() {
+        let mut s = model(&["一", "二", "三"]);
+        let base = s.epoch();
+        // 关闭态改选中：无开合，代次不变。
+        assert!(s.select(1));
+        assert_eq!(s.epoch(), base);
+        // 打开 +1；关闭再 +1。
+        assert!(s.set_open(true));
+        assert_eq!(s.epoch(), base + 1);
+        assert!(s.set_open(false));
+        assert_eq!(s.epoch(), base + 2);
+        // 重复设置不变化：代次不动。
+        assert!(!s.set_open(false));
+        assert_eq!(s.epoch(), base + 2);
+        // 打开态确认（同项也关）+1；toggle = 一次开或合各 +1。
+        assert!(s.set_open(true));
+        assert!(s.select(1), "打开态确认同项也应关闭");
+        assert_eq!(s.epoch(), base + 4);
+        assert!(s.toggle_open());
+        assert_eq!(s.epoch(), base + 5);
+        assert!(s.is_open());
+        // 打开态清空列表收尾关闭 +1。
+        assert!(s.set_items(Vec::<&str>::new()));
+        assert_eq!(s.epoch(), base + 6);
+    }
+
+    #[test]
+    fn combobox_popup_height_matches_visible_rows() {
+        // 行数钳制在可见上限；空列表按 1 行（打不开，仅防御）。
+        assert_eq!(
+            combo_popup_height(3),
+            2.0 * COMBO_POPUP_PADDING + 3.0 * COMBO_ITEM_HEIGHT + 2.0
+        );
+        assert_eq!(
+            combo_popup_height(COMBO_MAX_VISIBLE_ITEMS),
+            2.0 * COMBO_POPUP_PADDING
+                + COMBO_MAX_VISIBLE_ITEMS as f64 * COMBO_ITEM_HEIGHT
+                + 2.0
+        );
+        assert_eq!(combo_popup_height(99), combo_popup_height(COMBO_MAX_VISIBLE_ITEMS));
+        assert_eq!(combo_popup_height(0), 2.0 * COMBO_POPUP_PADDING + COMBO_ITEM_HEIGHT + 2.0);
+    }
+
+    #[test]
+    fn combobox_arrow_angle_and_underline_follow_progress() {
+        // 打开：0→180；收起：180→0；端点与钳制。
+        assert_eq!(combo_arrow_angle(true, 0.0), 0.0);
+        assert_eq!(combo_arrow_angle(true, 1.0), 180.0);
+        assert!((combo_arrow_angle(true, 0.5) - 90.0).abs() < 1e-9);
+        assert_eq!(combo_arrow_angle(false, 0.0), 180.0);
+        assert_eq!(combo_arrow_angle(false, 1.0), 0.0);
+        assert_eq!(combo_arrow_angle(true, 2.0), 180.0, "越界 t 钳到端点");
+        assert_eq!(combo_arrow_angle(false, -1.0), 180.0);
+        // 底边线：从中心向两侧展开，progress=1 覆盖全宽（左缘 0）。
+        let (w0, l0) = combo_underline_span(200.0, 0.0);
+        assert_eq!((w0, l0), (0.0, 100.0));
+        let (wh, lh) = combo_underline_span(200.0, 0.5);
+        assert_eq!((wh, lh), (100.0, 50.0));
+        let (w1, l1) = combo_underline_span(200.0, 1.0);
+        assert_eq!((w1, l1), (200.0, 0.0));
+        // 越界 progress 钳制（稳态覆盖完整外框）。
+        let (w2, l2) = combo_underline_span(200.0, 3.0);
+        assert_eq!((w2, l2), (200.0, 0.0));
+    }
+
+    #[test]
+    fn combobox_reveal_height_outcubic_monotonic() {
+        let full = 372.0; // 10 行 + 2×内边距 + 2px 边框
+        assert_eq!(combo_reveal_height(full, 0.0), 0.0);
+        assert_eq!(combo_reveal_height(full, 1.0), full);
+        assert_eq!(combo_reveal_height(full, 2.0), full, "越界 t 钳到终态");
+        // ease_out_cubic 单调不减，且前半程过半（快出）。
+        let mut prev = 0.0;
+        for i in 0..=100 {
+            let h = combo_reveal_height(full, i as f32 / 100.0);
+            assert!(h >= prev, "揭示高度必须单调不减");
+            prev = h;
+        }
+        assert!(combo_reveal_height(full, 0.5) > full * 0.5);
     }
 }

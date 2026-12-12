@@ -1,4 +1,4 @@
-//! DTK 进度特效族（T23）——DWaterProgress / DCircleProgress / DTickEffect。
+//! DTK 进度特效族（T23）——DWaterProgress / DTickEffect。
 //!
 //! 真值来源：
 //! - 水波进度：`dtkwidget/src/widgets/dwaterprogress.cpp`
@@ -16,13 +16,8 @@
 //!   - 文本白色：value==100 时字号 35% h、水平居中；否则字号 40% h，
 //!     数字框左缘 22.5% w、宽 max(文本, 45% w)，`%` 字号减半、贴数字框右侧。
 //!     整体再做圆形（椭圆）遮罩；控件自带 (0,6) blur 12 的 #0199F8 alpha .25 投影。
-//! - 圆环进度：`dcircleprogress.cpp` + private 头
-//!   - 默认 value 40、lineWidth 3、chunk Qt::cyan、background Qt::darkCyan；
-//!     圆环矩形经 `setWidth/setTop/setLeft` 的 QRect 语义收缩（见
-//!     [`circle_progress_geometry`]），弧从 90°（12 点）顺时针画 value%，
-//!     背景弧补足其余；文本 `topLabel`（默认空）+ `bottomLabel`（默认隐藏）
-//!     由居中 VBox 布局；`mouseReleaseEvent` 发 clicked（可点击），
-//!     enter/leave 发 mouseEntered/mouseLeaved。
+//! - 圆环进度：已迁 [`crate::progress`]（T4 增强：title/format/center/
+//!   文本样式；几何/绘制真值原样保留在该模块文档）。
 //! - 跑马灯：`dtickeffect.cpp`——QGraphicsEffect 把控件快照画两份，
 //!   位置 (p, p−size)；动画 p 从 (x,y) 线性到 (±w, y)/(x, ±h)，
 //!   时长 = int(内容长 / fixPixel) × 1000ms（默认 30px/s），无限循环；
@@ -42,12 +37,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    canvas, div, point, px, Animation, AnimationExt as _,
-    AnyElement, App, ClickEvent, ElementId, Entity, Hsla, IntoElement, PathBuilder, RenderOnce,
-    SharedString, Window,
+    canvas, div, point, px, Animation, AnimationExt as _, AnyElement, App, ElementId, Entity,
+    FontWeight, Hsla, IntoElement, PathBuilder, RenderOnce, SharedString, Window,
 };
 
+use crate::a11y::{self, A11yExt as _};
 use theme::color::DtkColor;
+use theme::palette::{ColorGroup, Role};
 use theme::ActiveDtkTheme;
 
 // ---------------------------------------------------------------------------
@@ -881,295 +877,6 @@ pub fn water_progress(
 }
 
 // ---------------------------------------------------------------------------
-// 圆环进度
-// ---------------------------------------------------------------------------
-
-/// 把一段椭圆弧追加到路径；按 ≤180° 分段调用 `arc_to`（满圈也能画）。
-#[allow(clippy::too_many_arguments)]
-fn push_ellipse_arc(
-    b: &mut PathBuilder,
-    ox: f64,
-    oy: f64,
-    cx: f64,
-    cy: f64,
-    rx: f64,
-    ry: f64,
-    start_deg: f64,
-    sweep_deg: f64,
-    move_first: bool,
-) {
-    if rx <= 0.0 || ry <= 0.0 || sweep_deg.abs() < 1e-6 {
-        return;
-    }
-    let a0 = start_deg.to_radians();
-    let start = point(
-        px((ox + cx + rx * a0.cos()) as f32),
-        px((oy + cy + ry * a0.sin()) as f32),
-    );
-    if move_first {
-        b.move_to(start);
-    }
-    let mut remaining = sweep_deg;
-    let mut a = a0;
-    while remaining.abs() > 1e-9 {
-        let step = remaining.signum() * remaining.abs().min(180.0);
-        let next = a + step.to_radians();
-        let end = point(
-            px((ox + cx + rx * next.cos()) as f32),
-            px((oy + cy + ry * next.sin()) as f32),
-        );
-        b.arc_to(
-            point(px(rx as f32), px(ry as f32)),
-            px(0.),
-            false,
-            step > 0.0,
-            end,
-        );
-        a = next;
-        remaining -= step;
-    }
-}
-
-/// 圆环在某角度处的单位切线（`dir` 为扫掠方向 +1/−1；虚线参数按 rx/ry 求导）。
-fn ring_tangent(rx: f64, ry: f64, deg: f64, dir: f64) -> (f64, f64) {
-    let a = deg.to_radians();
-    let (s, c) = a.sin_cos();
-    let (tx, ty) = (-rx * s, ry * c);
-    let len = (tx * tx + ty * ty).sqrt();
-    if len <= 0.0 {
-        return (0.0, 0.0);
-    }
-    (dir * tx / len, dir * ty / len)
-}
-
-/// 追加一个圆环扇区（外弧 → 内弧反向 → 闭合），两端按 Qt `QPen` 默认
-/// **SquareCap** 沿切线各伸出 `lineWidth/2`（T53 实测：DCircleProgress 的前景/背景
-/// 弧在共享端点处互相覆盖约一个笔宽，形成暗带；平头会让端点少画半笔）。
-#[allow(clippy::too_many_arguments)]
-fn push_ring(
-    b: &mut PathBuilder,
-    w: f64,
-    h: f64,
-    ox: f64,
-    oy: f64,
-    line_width: f64,
-    start_deg: f64,
-    sweep_deg: f64,
-) {
-    let (cx, cy, rx, ry) = circle_progress_geometry(w, h, line_width);
-    let half = line_width / 2.0;
-    let (rx_o, ry_o) = (rx + half, ry + half);
-    let (rx_i, ry_i) = ((rx - half).max(0.0), (ry - half).max(0.0));
-    if rx_o <= 0.0 || ry_o <= 0.0 || rx_i <= 0.0 || ry_i <= 0.0 || sweep_deg.abs() < 1e-6 {
-        return;
-    }
-    let sweep = sweep_deg.clamp(-360.0, 360.0);
-    let end_deg = start_deg + sweep;
-    let dir = sweep.signum();
-    let cap = half.max(0.0);
-    let outer_at = |deg: f64| {
-        let a = deg.to_radians();
-        (ox + cx + rx_o * a.cos(), oy + cy + ry_o * a.sin())
-    };
-    let inner_at = |deg: f64| {
-        let a = deg.to_radians();
-        (ox + cx + rx_i * a.cos(), oy + cy + ry_i * a.sin())
-    };
-    push_ellipse_arc(b, ox, oy, cx, cy, rx_o, ry_o, start_deg, sweep, true);
-    // 终点方帽：外角 → 内角（沿扫掠方向伸出 half）。
-    if cap > 0.0 {
-        let (tx, ty) = ring_tangent(rx, ry, end_deg, dir);
-        let (x0, y0) = outer_at(end_deg);
-        let (x1, y1) = inner_at(end_deg);
-        b.line_to(point(px((x0 + tx * cap) as f32), px((y0 + ty * cap) as f32)));
-        b.line_to(point(px((x1 + tx * cap) as f32), px((y1 + ty * cap) as f32)));
-    }
-    let (xi, yi) = inner_at(end_deg);
-    b.line_to(point(px(xi as f32), px(yi as f32)));
-    push_ellipse_arc(b, ox, oy, cx, cy, rx_i, ry_i, end_deg, -sweep, false);
-    // 起点方帽：内角 → 外角（沿反向切线伸出 half）。
-    if cap > 0.0 {
-        let (tx, ty) = ring_tangent(rx, ry, start_deg, -dir);
-        let (x0, y0) = inner_at(start_deg);
-        let (x1, y1) = outer_at(start_deg);
-        b.line_to(point(px((x0 + tx * cap) as f32), px((y0 + ty * cap) as f32)));
-        b.line_to(point(px((x1 + tx * cap) as f32), px((y1 + ty * cap) as f32)));
-    }
-    b.close();
-}
-
-/// `DCircleProgress`：圆环进度（可点击）。
-#[derive(Clone, gpui_kit::IntoElement)]
-pub struct CircleProgress {
-    id: ElementId,
-    width: f64,
-    height: f64,
-    value: i32,
-    maximum: i32,
-    minimum: i32,
-    line_width: f64,
-    chunk_color: Hsla,
-    background_color: Hsla,
-    text: Option<SharedString>,
-    bottom_text: Option<SharedString>,
-    text_size: f64,
-    on_click: Option<std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
-}
-
-impl CircleProgress {
-    pub fn new(id: impl Into<ElementId>) -> Self {
-        Self {
-            id: id.into(),
-            width: 100.0,
-            height: 100.0,
-            value: CIRCLE_DEFAULT_VALUE,
-            maximum: 100,
-            minimum: 0,
-            line_width: CIRCLE_DEFAULT_LINE_WIDTH,
-            chunk_color: circle_default_chunk_color().to_hsla(),
-            background_color: circle_default_background_color().to_hsla(),
-            text: None,
-            bottom_text: None,
-            text_size: 16.0,
-            on_click: None,
-        }
-    }
-
-    pub fn size(mut self, width: f64, height: f64) -> Self {
-        self.width = width;
-        self.height = height;
-        self
-    }
-
-    pub fn value(mut self, value: i32) -> Self {
-        self.value = value;
-        self
-    }
-
-    pub fn range(mut self, minimum: i32, maximum: i32) -> Self {
-        self.minimum = minimum;
-        self.maximum = maximum;
-        self
-    }
-
-    pub fn line_width(mut self, width: f64) -> Self {
-        self.line_width = width;
-        self
-    }
-
-    pub fn chunk_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.chunk_color = color.into();
-        self
-    }
-
-    pub fn background_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.background_color = color.into();
-        self
-    }
-
-    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
-        self.text = Some(text.into());
-        self
-    }
-
-    pub fn bottom_text(mut self, text: impl Into<SharedString>) -> Self {
-        self.bottom_text = Some(text.into());
-        self
-    }
-
-    pub fn text_size(mut self, size: f64) -> Self {
-        self.text_size = size;
-        self
-    }
-
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(std::rc::Rc::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for CircleProgress {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let text_color = cx.dtk_palette().text().to_hsla();
-        let ratio = circle_progress_ratio(self.value, self.maximum, self.minimum);
-        let sweep = circle_chunk_sweep_deg(ratio);
-        let (w, h, lw) = (self.width, self.height, self.line_width);
-        let chunk = self.chunk_color;
-        let bg = self.background_color;
-        let text_size = self.text_size;
-        let text = self.text.clone();
-        let bottom = self.bottom_text.clone();
-
-        let labels = div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .when_some(text, |d, t| {
-                d.child(
-                    div()
-                        .text_size(px(text_size as f32))
-                        .text_color(text_color)
-                        .child(t),
-                )
-            })
-            .when_some(bottom, |d, t| {
-                d.child(
-                    div()
-                        .text_size(px(text_size as f32))
-                        .text_color(text_color)
-                        .child(t),
-                )
-            });
-
-        let mut base = div()
-            .id(self.id)
-            .relative()
-            .w(px(w as f32))
-            .h(px(h as f32))
-            .flex_shrink_0()
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _cx| {
-                        let ox = f32::from(bounds.origin.x) as f64;
-                        let oy = f32::from(bounds.origin.y) as f64;
-                        // 前景：Qt 从 90°（12 点）顺时针扫 percent×360。
-                        if sweep > 0.0 {
-                            let mut p = PathBuilder::fill();
-                            push_ring(&mut p, w, h, ox, oy, lw, -90.0, sweep);
-                            if let Ok(path) = p.build() {
-                                window.paint_path(path, chunk);
-                            }
-                        }
-                        // 背景：12 点逆时针补足剩余。
-                        let rest = 360.0 - sweep;
-                        if rest > 0.0 {
-                            let mut p = PathBuilder::fill();
-                            push_ring(&mut p, w, h, ox, oy, lw, -90.0, -rest);
-                            if let Ok(path) = p.build() {
-                                window.paint_path(path, bg);
-                            }
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .child(labels);
-
-        if let Some(handler) = self.on_click {
-            base = base
-                .cursor_pointer()
-                .on_click(move |event, window, cx| handler(event, window, cx));
-        }
-        base.into_any_element()
-    }
-}
-
-// ---------------------------------------------------------------------------
 // 跑马灯
 // ---------------------------------------------------------------------------
 
@@ -1312,6 +1019,926 @@ impl<F: Fn() -> AnyElement + 'static> RenderOnce for TickEffect<F> {
 // 测试
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// ExLiquidGauge（T33/B14）——水波图参数化
+//
+// 真值来源：`ExWidgets/gauges/exliquidgauge.{h,cpp}`（115+482 行）。与上方
+// DWaterProgress 是**两个不同控件**：本控件的水波按正弦解析式生成（非贴图），
+// 外轮廓四形状（圆/矩形/图钉/三角），双层波（后层不透明度可调），中心文本
+// 分「干燥/浸没」两色，并以外轮廓裁剪。
+// ---------------------------------------------------------------------------
+
+/// 外轮廓形状（`ExLiquidGauge::Shape`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LiquidGaugeShape {
+    /// 圆形（缺省）。
+    #[default]
+    Circle,
+    /// 矩形。
+    Rect,
+    /// 图钉形（上圆下尖）。
+    Pin,
+    /// 三角形。
+    Triangle,
+}
+
+
+/// `sizeHint()`：180×180。
+pub const LIQUID_GAUGE_DEFAULT_SIZE: f64 = 180.0;
+/// `minimumSizeHint()`：56×56。
+pub const LIQUID_GAUGE_MIN_SIZE: f64 = 56.0;
+/// `waveAmplitude` 缺省值。
+pub const LIQUID_GAUGE_DEFAULT_AMPLITUDE: f64 = 6.0;
+/// `waveCount` 缺省值。
+pub const LIQUID_GAUGE_DEFAULT_WAVE_COUNT: usize = 3;
+/// `waveAnimationDuration` 缺省值（ms）。
+pub const LIQUID_GAUGE_DEFAULT_DURATION_MS: u64 = 2400;
+/// `secondaryWaveOpacity` 缺省值。
+pub const LIQUID_GAUGE_DEFAULT_SECONDARY_OPACITY: f64 = 0.45;
+/// `outlineWidth` 缺省值。
+pub const LIQUID_GAUGE_DEFAULT_OUTLINE_WIDTH: f64 = 2.0;
+/// `outlineDistance` 缺省值。
+pub const LIQUID_GAUGE_DEFAULT_OUTLINE_DISTANCE: f64 = 3.0;
+/// 动画帧间隔（`AnimationFrameInterval`）。
+pub const LIQUID_GAUGE_FRAME_MS: u64 = 16;
+/// 禁用态显式颜色的 α 系数（`setAlphaF(alphaF * 0.46)`）。
+pub const LIQUID_GAUGE_DISABLED_ALPHA: f64 = 0.46;
+/// 波峰相对内区高度上限（`innerBounds.height() * 0.14`）。
+pub const LIQUID_GAUGE_WAVE_HEIGHT_RATIO: f64 = 0.14;
+
+/// f64 矩形（Qt `QRectF` 语义：左上角 + 宽高）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiquidGaugeRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl LiquidGaugeRect {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self { x, y, width, height }
+    }
+    pub fn left(&self) -> f64 {
+        self.x
+    }
+    pub fn right(&self) -> f64 {
+        self.x + self.width
+    }
+    pub fn top(&self) -> f64 {
+        self.y
+    }
+    pub fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+    pub fn center_x(&self) -> f64 {
+        self.x + self.width * 0.5
+    }
+    pub fn center_y(&self) -> f64 {
+        self.y + self.height * 0.5
+    }
+    /// `QRectF::adjusted(dx1, dy1, dx2, dy2)`。
+    pub fn adjusted(&self, dx1: f64, dy1: f64, dx2: f64, dy2: f64) -> Self {
+        Self {
+            x: self.x + dx1,
+            y: self.y + dy1,
+            width: self.width + dx2 - dx1,
+            height: self.height + dy2 - dy1,
+        }
+    }
+}
+
+/// `valueFraction()`：`(value−min)/(max−min)` 钳 [0,1]；range ≤ 0 或 value<min → 0。
+pub fn liquid_gauge_value_fraction(value: f64, minimum: f64, maximum: f64) -> f64 {
+    let range = maximum - minimum;
+    if range <= 0.0 || value < minimum {
+        return 0.0;
+    }
+    ((value - minimum) / range).clamp(0.0, 1.0)
+}
+
+/// 外轮廓矩形：在控件中心取边长 `min(w,h)` 的正方形，内缩
+/// `max(1, outlineWidth/2 + 1)`。
+pub fn liquid_gauge_outer_bounds(
+    width: f64,
+    height: f64,
+    outline_width: f64,
+) -> LiquidGaugeRect {
+    let side = width.min(height);
+    let inset = (outline_width * 0.5 + 1.0).max(1.0);
+    LiquidGaugeRect::new(
+        width * 0.5 - side * 0.5 + inset,
+        height * 0.5 - side * 0.5 + inset,
+        side - inset * 2.0,
+        side - inset * 2.0,
+    )
+}
+
+/// 内区矩形：外轮廓再内缩 `outlineWidth/2 + outlineDistance`。
+pub fn liquid_gauge_inner_bounds(
+    outer: LiquidGaugeRect,
+    outline_width: f64,
+    outline_distance: f64,
+) -> LiquidGaugeRect {
+    let inset = outline_width * 0.5 + outline_distance;
+    outer.adjusted(inset, inset, -inset, -inset)
+}
+
+/// 液面基线：`inner.bottom − fraction × inner.height`。
+pub fn liquid_gauge_baseline(inner: LiquidGaugeRect, fraction: f64) -> f64 {
+    inner.bottom() - fraction.clamp(0.0, 1.0) * inner.height
+}
+
+/// 边缘衰减：`sin(fraction × π)`（空/满时波幅归零）。
+pub fn liquid_gauge_edge_attenuation(fraction: f64) -> f64 {
+    (fraction.clamp(0.0, 1.0) * std::f64::consts::PI).sin()
+}
+
+/// 有效波幅：`min(configured, inner.height × 0.14) × attenuation`。
+pub fn liquid_gauge_amplitude(
+    configured: f64,
+    inner_height: f64,
+    fraction: f64,
+) -> f64 {
+    configured
+        .min(inner_height * LIQUID_GAUGE_WAVE_HEIGHT_RATIO)
+        * liquid_gauge_edge_attenuation(fraction)
+}
+
+/// 波长：`width / max(1, waveCount)`。
+pub fn liquid_gauge_wavelength(width: f64, wave_count: usize) -> f64 {
+    width / wave_count.max(1) as f64
+}
+
+/// 相位推进：`fmod(phase + elapsed/duration, 1)`（负值折回 [0,1)）。
+pub fn liquid_gauge_phase_step(phase: f64, elapsed_ms: f64, duration_ms: f64) -> f64 {
+    if duration_ms <= 0.0 {
+        return phase;
+    }
+    let next = (phase + elapsed_ms / duration_ms) % 1.0;
+    if next < 0.0 {
+        next + 1.0
+    } else {
+        next
+    }
+}
+
+/// 中心文字像素字号：显式 > 0 用之，否则 `max(10, round(side × (pin ? 0.14 : 0.18)))`。
+pub fn liquid_gauge_text_pixel_size(
+    side: f64,
+    shape: LiquidGaugeShape,
+    configured: f64,
+) -> f64 {
+    if configured > 0.0 {
+        return configured;
+    }
+    let ratio = if shape == LiquidGaugeShape::Pin {
+        0.14
+    } else {
+        0.18
+    };
+    (side * ratio).round().max(10.0)
+}
+
+/// 三次贝塞尔单点（t ∈ [0,1]）。
+fn liquid_cubic_point(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+    t: f64,
+) -> (f64, f64) {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
+/// 外轮廓折线采样（`shapePath` 直译；圆/矩形/三角为解析点，图钉为四段
+/// 三次贝塞尔采样）。`samples` 控制每段精度。
+pub fn liquid_shape_points(
+    shape: LiquidGaugeShape,
+    bounds: LiquidGaugeRect,
+    samples: usize,
+) -> Vec<(f64, f64)> {
+    let samples = samples.max(8);
+    match shape {
+        LiquidGaugeShape::Rect => vec![
+            (bounds.left(), bounds.top()),
+            (bounds.right(), bounds.top()),
+            (bounds.right(), bounds.bottom()),
+            (bounds.left(), bounds.bottom()),
+        ],
+        LiquidGaugeShape::Triangle => vec![
+            (bounds.center_x(), bounds.top()),
+            (bounds.right(), bounds.bottom()),
+            (bounds.left(), bounds.bottom()),
+        ],
+        LiquidGaugeShape::Circle => {
+            let (rx, ry) = (bounds.width * 0.5, bounds.height * 0.5);
+            let (cx, cy) = (bounds.center_x(), bounds.center_y());
+            (0..samples)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / samples as f64;
+                    (cx + rx * a.cos(), cy + ry * a.sin())
+                })
+                .collect()
+        }
+        LiquidGaugeShape::Pin => {
+            let cx = bounds.center_x();
+            let top = bounds.top();
+            let bottom = bounds.bottom();
+            let left = bounds.left() + bounds.width * 0.08;
+            let right = bounds.right() - bounds.width * 0.08;
+            let h = bounds.height;
+            let w = bounds.width;
+            let segments = [
+                // moveTo(cx, bottom) 之后的三段 cubicTo。
+                (
+                    (cx, bottom),
+                    (cx - w * 0.08, bottom - h * 0.16),
+                    (left, top + h * 0.58),
+                    (left, top + h * 0.37),
+                ),
+                (
+                    (left, top + h * 0.37),
+                    (left, top + h * 0.16),
+                    (cx - w * 0.2, top),
+                    (cx, top),
+                ),
+                (
+                    (cx, top),
+                    (cx + w * 0.2, top),
+                    (right, top + h * 0.16),
+                    (right, top + h * 0.37),
+                ),
+                (
+                    (right, top + h * 0.37),
+                    (right, top + h * 0.58),
+                    (cx + w * 0.08, bottom - h * 0.16),
+                    (cx, bottom),
+                ),
+            ];
+            let per_segment = (samples / 4).max(4);
+            let mut points = vec![(cx, bottom)];
+            for (p0, p1, p2, p3) in segments {
+                for i in 1..=per_segment {
+                    points.push(liquid_cubic_point(p0, p1, p2, p3, i as f64 / per_segment as f64));
+                }
+            }
+            points
+        }
+    }
+}
+
+/// 竖直线 x 与多边形交集的 y 区间 `(top, bottom)`；无交集 → None。
+pub fn liquid_shape_span_at(points: &[(f64, f64)], x: f64) -> Option<(f64, f64)> {
+    if points.len() < 3 {
+        return None;
+    }
+    let mut ys: Vec<f64> = Vec::new();
+    for i in 0..points.len() {
+        let (x1, y1) = points[i];
+        let (x2, y2) = points[(i + 1) % points.len()];
+        if (x1 - x) * (x2 - x) <= 0.0 && (x1 != x2 || x1 == x) {
+            if (x1 - x2).abs() < f64::EPSILON {
+                // 竖直边：x 恰在边上时两端点都算。
+                if (x1 - x).abs() < 1e-9 {
+                    ys.push(y1);
+                    ys.push(y2);
+                }
+            } else {
+                let t = (x - x1) / (x2 - x1);
+                ys.push(y1 + t * (y2 - y1));
+            }
+        }
+    }
+    if ys.is_empty() {
+        return None;
+    }
+    let top = ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let bottom = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some((top, bottom))
+}
+
+/// 正弦波 y：`baseline + amplitude × sin((x − left)/wavelength × 2π + phase)`。
+pub fn liquid_wave_y(
+    x: f64,
+    left: f64,
+    wavelength: f64,
+    baseline: f64,
+    amplitude: f64,
+    phase: f64,
+) -> f64 {
+    if wavelength <= 0.0 {
+        return baseline;
+    }
+    baseline
+        + amplitude
+            * (((x - left) / wavelength) * std::f64::consts::TAU + phase).sin()
+}
+
+/// 水波填充多边形：逐列采样正弦曲线，并钳进外轮廓的 y 区间后沿轮廓底边闭合。
+///
+/// 返回闭合多边形（首点 = 左边底，随后是曲线点，末点 = 右边底）。
+pub fn liquid_wave_polygon(
+    shape_points: &[(f64, f64)],
+    inner: LiquidGaugeRect,
+    baseline: f64,
+    amplitude: f64,
+    phase: f64,
+    wave_count: usize,
+    step: f64,
+) -> Vec<(f64, f64)> {
+    let wavelength = liquid_gauge_wavelength(inner.width, wave_count);
+    let step = step.max(0.5);
+    let mut curve: Vec<(f64, f64, f64)> = Vec::new();
+    let mut x = inner.left();
+    while x <= inner.right() + 1e-9 {
+        if let Some((top, bottom)) = liquid_shape_span_at(shape_points, x) {
+            let y = liquid_wave_y(x, inner.left(), wavelength, baseline, amplitude, phase)
+                .clamp(top, bottom);
+            curve.push((x, y, bottom));
+        }
+        x += step;
+    }
+    if curve.is_empty() {
+        return Vec::new();
+    }
+    let mut polygon = Vec::with_capacity(curve.len() + 2);
+    polygon.push((curve[0].0, curve[0].2));
+    polygon.extend(curve.iter().map(|&(x, y, _)| (x, y)));
+    let last = curve[curve.len() - 1];
+    polygon.push((last.0, last.2));
+    polygon
+}
+
+/// 进度条文本（`QProgressBar::text()` 的 %p/%v/%m 替换，整数百分比）。
+pub fn liquid_gauge_display_text(format: &str, value: f64, minimum: f64, maximum: f64) -> String {
+    let total = maximum - minimum;
+    let progress = if total > 0.0 {
+        (((value - minimum) * 100.0) / total) as i64
+    } else {
+        0
+    };
+    format
+        .replace("%p", &progress.to_string())
+        .replace("%v", &(value as i64).to_string())
+        .replace("%m", &(maximum as i64).to_string())
+}
+
+/// 水波图状态（配置 + 相位 + 动画节拍）。
+pub struct LiquidGaugeState {
+    /// 当前值。
+    pub value: f64,
+    /// 量程下限。
+    pub minimum: f64,
+    /// 量程上限。
+    pub maximum: f64,
+    /// 外轮廓形状。
+    pub shape: LiquidGaugeShape,
+    /// 波幅（逻辑 px，0..100）。
+    pub wave_amplitude: f64,
+    /// 控件宽度内的完整波形数（1..20）。
+    pub wave_count: usize,
+    /// 一个完整周期的时长（ms，100..60000）。
+    pub wave_animation_duration: u64,
+    /// 是否播放横向移动动画。
+    pub animation_enabled: bool,
+    /// 后层波不透明度（0..1）。
+    pub secondary_wave_opacity: f64,
+    /// 外轮廓线宽（0 = 不画）。
+    pub outline_width: f64,
+    /// 外轮廓与液体区的间距。
+    pub outline_distance: f64,
+    /// 主波颜色（None = 强调色）。
+    pub wave_color: Option<Hsla>,
+    /// 未填充区颜色（None = QPalette::Base）。
+    pub background_color: Option<Hsla>,
+    /// 外轮廓颜色（None = 主波色）。
+    pub outline_color: Option<Hsla>,
+    /// 未浸没文字色（None = QPalette::Text）。
+    pub text_color: Option<Hsla>,
+    /// 浸没文字色（None = QPalette::HighlightedText）。
+    pub submerged_text_color: Option<Hsla>,
+    /// 中心文字字号（0 = 自动）。
+    pub content_font_pixel_size: f64,
+    /// 显示文本（QProgressBar::text()；构造时由值生成）。
+    pub text: SharedString,
+    /// 文本是否可见。
+    pub text_visible: bool,
+
+    phase: f64,
+    running: bool,
+    epoch: u64,
+}
+
+impl LiquidGaugeState {
+    /// 缺省构造（ExLiquidGauge 构造器 + 属性缺省值）。
+    pub fn new() -> Self {
+        Self {
+            value: 0.0,
+            minimum: 0.0,
+            maximum: 100.0,
+            shape: LiquidGaugeShape::Circle,
+            wave_amplitude: LIQUID_GAUGE_DEFAULT_AMPLITUDE,
+            wave_count: LIQUID_GAUGE_DEFAULT_WAVE_COUNT,
+            wave_animation_duration: LIQUID_GAUGE_DEFAULT_DURATION_MS,
+            animation_enabled: true,
+            secondary_wave_opacity: LIQUID_GAUGE_DEFAULT_SECONDARY_OPACITY,
+            outline_width: LIQUID_GAUGE_DEFAULT_OUTLINE_WIDTH,
+            outline_distance: LIQUID_GAUGE_DEFAULT_OUTLINE_DISTANCE,
+            wave_color: None,
+            background_color: None,
+            outline_color: None,
+            text_color: None,
+            submerged_text_color: None,
+            content_font_pixel_size: 0.0,
+            text: SharedString::default(),
+            text_visible: true,
+            phase: 0.0,
+            running: false,
+            epoch: 0,
+        }
+    }
+
+    /// 当前相位（0..1）。
+    pub fn phase(&self) -> f64 {
+        self.phase
+    }
+
+    /// 动画是否在跑。
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// 固定相位（静态陈列/可复现截图）。
+    pub fn with_phase(mut self, phase: f64) -> Self {
+        self.phase = phase.rem_euclid(1.0);
+        self
+    }
+
+    /// 设值（Qt `setValue`；文本按 %p/%v/%m 模板同步重算）。
+    pub fn set_value(&mut self, value: f64, cx: &mut Context<Self>) {
+        let value = value.clamp(self.minimum, self.maximum);
+        if (self.value - value).abs() < f64::EPSILON {
+            return;
+        }
+        self.value = value;
+        self.text = liquid_gauge_display_text("%p%", value, self.minimum, self.maximum).into();
+        cx.notify();
+    }
+
+    /// 设量程（Qt setRange 语义：min > max 时 max = min + 1）。
+    pub fn set_range(&mut self, minimum: f64, maximum: f64, cx: &mut Context<Self>) {
+        if !minimum.is_finite() || !maximum.is_finite() {
+            return;
+        }
+        let maximum = if maximum < minimum {
+            minimum + 1.0
+        } else {
+            maximum
+        };
+        self.minimum = minimum;
+        self.maximum = maximum;
+        self.value = self.value.clamp(minimum, maximum);
+        self.text = liquid_gauge_display_text("%p%", self.value, minimum, maximum).into();
+        cx.notify();
+    }
+
+    /// 外轮廓形状。
+    pub fn set_shape(&mut self, shape: LiquidGaugeShape, cx: &mut Context<Self>) {
+        if self.shape == shape {
+            return;
+        }
+        self.shape = shape;
+        cx.notify();
+    }
+
+    /// 波幅（0..100）。
+    pub fn set_wave_amplitude(&mut self, amplitude: f64, cx: &mut Context<Self>) {
+        if !amplitude.is_finite() {
+            return;
+        }
+        let amplitude = amplitude.clamp(0.0, 100.0);
+        if (self.wave_amplitude - amplitude).abs() < f64::EPSILON {
+            return;
+        }
+        self.wave_amplitude = amplitude;
+        cx.notify();
+    }
+
+    /// 波形数（1..20）。
+    pub fn set_wave_count(&mut self, count: usize, cx: &mut Context<Self>) {
+        let count = count.clamp(1, 20);
+        if self.wave_count == count {
+            return;
+        }
+        self.wave_count = count;
+        cx.notify();
+    }
+
+    /// 周期时长（100..60000 ms）。
+    pub fn set_wave_animation_duration(&mut self, duration: u64, cx: &mut Context<Self>) {
+        let duration = duration.clamp(100, 60000);
+        if self.wave_animation_duration == duration {
+            return;
+        }
+        self.wave_animation_duration = duration;
+        cx.notify();
+    }
+
+    /// 动画开关。
+    pub fn set_animation_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.animation_enabled == enabled {
+            return;
+        }
+        self.animation_enabled = enabled;
+        cx.notify();
+    }
+
+    /// 后层波不透明度（0..1）。
+    pub fn set_secondary_wave_opacity(&mut self, opacity: f64, cx: &mut Context<Self>) {
+        if !opacity.is_finite() {
+            return;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        if (self.secondary_wave_opacity - opacity).abs() < f64::EPSILON {
+            return;
+        }
+        self.secondary_wave_opacity = opacity;
+        cx.notify();
+    }
+
+    /// 外轮廓线宽（0..100）。
+    pub fn set_outline_width(&mut self, width: f64, cx: &mut Context<Self>) {
+        if !width.is_finite() {
+            return;
+        }
+        let width = width.clamp(0.0, 100.0);
+        if (self.outline_width - width).abs() < f64::EPSILON {
+            return;
+        }
+        self.outline_width = width;
+        cx.notify();
+    }
+
+    /// 外轮廓间距（0..100）。
+    pub fn set_outline_distance(&mut self, distance: f64, cx: &mut Context<Self>) {
+        if !distance.is_finite() {
+            return;
+        }
+        let distance = distance.clamp(0.0, 100.0);
+        if (self.outline_distance - distance).abs() < f64::EPSILON {
+            return;
+        }
+        self.outline_distance = distance;
+        cx.notify();
+    }
+
+    /// 主波颜色（None = 强调色）。
+    pub fn set_wave_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.wave_color == color {
+            return;
+        }
+        self.wave_color = color;
+        cx.notify();
+    }
+
+    /// 未填充区颜色（None = Base）。
+    pub fn set_background_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.background_color == color {
+            return;
+        }
+        self.background_color = color;
+        cx.notify();
+    }
+
+    /// 外轮廓颜色（None = 主波色）。
+    pub fn set_outline_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.outline_color == color {
+            return;
+        }
+        self.outline_color = color;
+        cx.notify();
+    }
+
+    /// 未浸没文字色（None = Text）。
+    pub fn set_text_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.text_color == color {
+            return;
+        }
+        self.text_color = color;
+        cx.notify();
+    }
+
+    /// 浸没文字色（None = HighlightedText）。
+    pub fn set_submerged_text_color(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.submerged_text_color == color {
+            return;
+        }
+        self.submerged_text_color = color;
+        cx.notify();
+    }
+
+    /// 中心文字字号（0 = 自动；0..200）。
+    pub fn set_content_font_pixel_size(&mut self, size: f64, cx: &mut Context<Self>) {
+        if !size.is_finite() {
+            return;
+        }
+        let size = size.clamp(0.0, 200.0);
+        if (self.content_font_pixel_size - size).abs() < f64::EPSILON {
+            return;
+        }
+        self.content_font_pixel_size = size;
+        cx.notify();
+    }
+
+    /// 文本可见性。
+    pub fn set_text_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.text_visible == visible {
+            return;
+        }
+        self.text_visible = visible;
+        cx.notify();
+    }
+
+    /// 显示文本。
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        if self.text == text {
+            return;
+        }
+        self.text = text;
+        cx.notify();
+    }
+
+    /// 推进一帧相位（dt 毫秒）。
+    pub fn advance(&mut self, elapsed_ms: f64) {
+        self.phase = liquid_gauge_phase_step(
+            self.phase,
+            elapsed_ms,
+            self.wave_animation_duration as f64,
+        );
+    }
+}
+
+impl Default for LiquidGaugeState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 启停水波动画（16ms 帧；`animationEnabled && amplitude > 0` 时运行）。
+pub fn set_liquid_gauge_playing(
+    state: &Entity<LiquidGaugeState>,
+    playing: bool,
+    cx: &mut App,
+) {
+    let (should_run, epoch) = state.update(cx, |s, cx| {
+        s.running = playing && s.animation_enabled && s.wave_amplitude > 0.0;
+        s.epoch = s.epoch.wrapping_add(1);
+        cx.notify();
+        (s.running, s.epoch)
+    });
+    if !should_run {
+        return;
+    }
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(LIQUID_GAUGE_FRAME_MS))
+                .await;
+            let keep = state.update(cx, |s, cx| {
+                if !s.running || s.epoch != epoch {
+                    return false;
+                }
+                s.advance(LIQUID_GAUGE_FRAME_MS as f64);
+                cx.notify();
+                true
+            });
+            if !keep {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// 绘制多边形到窗口。
+fn paint_liquid_polygon(
+    window: &mut Window,
+    points: &[(f64, f64)],
+    ox: f64,
+    oy: f64,
+    color: Hsla,
+) {
+    if points.len() < 3 {
+        return;
+    }
+    let mut b = PathBuilder::fill();
+    b.move_to(point(px((ox + points[0].0) as f32), px((oy + points[0].1) as f32)));
+    for &(x, y) in &points[1..] {
+        b.line_to(point(px((ox + x) as f32), px((oy + y) as f32)));
+    }
+    b.close();
+    if let Ok(path) = b.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 绘制外轮廓描边。
+fn paint_liquid_outline(
+    window: &mut Window,
+    points: &[(f64, f64)],
+    ox: f64,
+    oy: f64,
+    width: f64,
+    color: Hsla,
+) {
+    if points.len() < 2 || width <= 0.0 {
+        return;
+    }
+    let mut b = PathBuilder::stroke(px(width as f32));
+    b.move_to(point(px((ox + points[0].0) as f32), px((oy + points[0].1) as f32)));
+    for &(x, y) in &points[1..] {
+        b.line_to(point(px((ox + x) as f32), px((oy + y) as f32)));
+    }
+    b.close();
+    if let Ok(path) = b.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 水波图控件（`ExLiquidGauge`）：四形状轮廓 + 双层正弦水波 + 中心双色文本。
+///
+/// 尺寸需调用方显式给定（gpui 无 sizeHint；Qt 最小 56×56、建议 180×180）。
+pub fn liquid_gauge(
+    id: impl Into<ElementId>,
+    state: &Entity<LiquidGaugeState>,
+    width: f64,
+    height: f64,
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let s = state.read(cx);
+    let p = cx.dtk_palette().clone();
+
+    let side = width.min(height);
+    let fraction = liquid_gauge_value_fraction(s.value, s.minimum, s.maximum);
+    let shape = s.shape;
+    let outer = liquid_gauge_outer_bounds(width, height, s.outline_width);
+    let inner = liquid_gauge_inner_bounds(outer, s.outline_width, s.outline_distance);
+    let amplitude =
+        liquid_gauge_amplitude(s.wave_amplitude, inner.height, fraction);
+    let baseline = liquid_gauge_baseline(inner, fraction);
+    let phase = s.phase * std::f64::consts::TAU;
+
+    // 颜色：显式 > 调色板回退（Normal 组；禁用态的显式色由调用方先乘 α）。
+    let group = ColorGroup::Normal;
+    let wave = s
+        .wave_color
+        .unwrap_or_else(|| p.q(group, Role::Highlight).to_hsla());
+    let background = s
+        .background_color
+        .unwrap_or_else(|| p.q(group, Role::Base).to_hsla());
+    let outline = s
+        .outline_color
+        .unwrap_or(wave);
+    let dry_text = s
+        .text_color
+        .unwrap_or_else(|| p.q(group, Role::Text).to_hsla());
+    let wet_text = s
+        .submerged_text_color
+        .unwrap_or_else(|| p.q(group, Role::HighlightedText).to_hsla());
+    let rear_wave = Hsla {
+        a: wave.a * s.secondary_wave_opacity as f32,
+        ..wave
+    };
+
+    let shape_outer = liquid_shape_points(shape, outer, 96);
+    let shape_inner = liquid_shape_points(shape, inner, 96);
+
+    let rear_phase = -phase * 0.78 + std::f64::consts::PI * 0.55;
+    let rear_baseline = baseline + amplitude * 0.18;
+    let rear_amplitude = amplitude * 0.82;
+    let wave_count = s.wave_count;
+    let inner_copy = inner;
+    let rear_poly = liquid_wave_polygon(
+        &shape_inner,
+        inner_copy,
+        rear_baseline,
+        rear_amplitude,
+        rear_phase,
+        wave_count,
+        2.0,
+    );
+    let front_poly = liquid_wave_polygon(
+        &shape_inner,
+        inner_copy,
+        baseline,
+        amplitude,
+        phase,
+        wave_count,
+        2.0,
+    );
+
+    let outline_width = s.outline_width;
+    let secondary_opacity = s.secondary_wave_opacity;
+    let font_px = liquid_gauge_text_pixel_size(side, shape, s.content_font_pixel_size);
+    let text = s.text.clone();
+    let text_visible = s.text_visible && !text.is_empty();
+
+    // 文本：干燥层整区；浸没层用「下移容器 + overflow_hidden」近似 Qt 的波路径裁剪
+    // （波形近似水平，交界误差 < 一个波幅；已在模块文档记录）。
+    let text_box = inner.adjusted(4.0, 4.0, -4.0, -4.0);
+    let dry_layer = div()
+        .absolute()
+        .left(px(text_box.left() as f32))
+        .top(px(text_box.top() as f32))
+        .w(px(text_box.width as f32))
+        .h(px(text_box.height as f32))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(font_px as f32))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(dry_text)
+        .child(text.clone());
+
+    let wet_layer_at = |top: f64, color: Hsla| -> AnyElement {
+        let clip_h = (inner.bottom() - top).max(0.0);
+        div()
+            .absolute()
+            .left(px(text_box.left() as f32))
+            .top(px(top as f32))
+            .w(px(text_box.width as f32))
+            .h(px(clip_h as f32))
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px((text_box.top() - top) as f32))
+                    .w(px(text_box.width as f32))
+                    .h(px(text_box.height as f32))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(font_px as f32))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(text.clone()),
+            )
+            .into_any_element()
+    };
+
+    let canvas_layer = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _cx| {
+            let ox = f32::from(bounds.origin.x) as f64;
+            let oy = f32::from(bounds.origin.y) as f64;
+            paint_liquid_polygon(window, &shape_inner, ox, oy, background);
+            if secondary_opacity > 0.0 {
+                paint_liquid_polygon(window, &rear_poly, ox, oy, rear_wave);
+            }
+            paint_liquid_polygon(window, &front_poly, ox, oy, wave);
+            paint_liquid_outline(window, &shape_outer, ox, oy, outline_width, outline);
+        },
+    )
+    .absolute()
+    .inset_0();
+
+    let a11y_id = a11y::id("liquid_gauge", &id.to_string());
+    div()
+        .id(id)
+        .a11y_role(a11y::Role::ProgressIndicator)
+        .a11y_id(a11y_id)
+        .a11y_label(a11y::label(a11y::KEY_LIQUID_GAUGE))
+        .aria_numeric_value(s.value)
+        .aria_min_numeric_value(s.minimum)
+        .aria_max_numeric_value(s.maximum)
+        .relative()
+        .w(px(width as f32))
+        .h(px(height as f32))
+        .flex_shrink_0()
+        .child(canvas_layer)
+        .when(text_visible, |el| {
+            el.child(dry_layer).child(wet_layer_at(baseline, wet_text))
+                .when(secondary_opacity > 0.0, |el| {
+                    let rear_text = Hsla {
+                        a: wet_text.a * secondary_opacity as f32,
+                        ..wet_text
+                    };
+                    el.child(wet_layer_at(rear_baseline, rear_text))
+                })
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1423,52 +2050,6 @@ mod tests {
     }
 
     #[test]
-    fn effects_circle_geometry_matches_oracle() {
-        // lineWidth 3 / 100×100：路径 span [2,96] → 中心 49、半径 47。
-        let (cx, cy, rx, ry) = circle_progress_geometry(100.0, 100.0, 3.0);
-        assert!((cx - 49.0).abs() < 1e-9);
-        assert!((cy - 49.0).abs() < 1e-9);
-        assert!((rx - 47.0).abs() < 1e-9);
-        assert!((ry - 47.0).abs() < 1e-9);
-        // lineWidth 8 / 150×150：span [7,136] → 中心 71.5、半径 64.5。
-        let (cx, cy, rx, ry) = circle_progress_geometry(150.0, 150.0, 8.0);
-        assert!((cx - 71.5).abs() < 1e-9);
-        assert_eq!((cx, cy), (71.5, 71.5));
-        assert_eq!((rx, ry), (64.5, 64.5));
-    }
-
-    #[test]
-    fn effects_circle_geometry_ellipse_for_wide_widget() {
-        // 120×100 / lineWidth 3 → Qt QRectF span x [12,96]、y [2,96]：
-        // 椭圆中心 (54,49)、半径 (42,47)。
-        let (cx, cy, rx, ry) = circle_progress_geometry(120.0, 100.0, 3.0);
-        assert_eq!((cx, cy), (54.0, 49.0));
-        assert_eq!((rx, ry), (42.0, 47.0));
-    }
-
-    #[test]
-    fn effects_circle_ratio_and_sweep() {
-        assert_eq!(circle_progress_ratio(40, 100, 0), 0.4);
-        assert_eq!(circle_progress_ratio(0, 100, 0), 0.0);
-        assert_eq!(circle_progress_ratio(100, 100, 0), 1.0);
-        // 越界保护。
-        assert_eq!(circle_progress_ratio(150, 100, 0), 1.0);
-        assert_eq!(circle_progress_ratio(-5, 100, 0), 0.0);
-        assert_eq!(circle_progress_ratio(5, 10, 10), 0.0);
-        assert_eq!(circle_chunk_sweep_deg(0.4), 144.0);
-        assert_eq!(circle_chunk_sweep_deg(0.65), 234.0);
-        assert_eq!(circle_chunk_sweep_deg(1.0), 360.0);
-    }
-
-    #[test]
-    fn effects_circle_defaults_match_dtk() {
-        assert_eq!(circle_default_chunk_color().to_hex(), "#00FFFF");
-        assert_eq!(circle_default_background_color().to_hex(), "#008080");
-        assert_eq!(CIRCLE_DEFAULT_LINE_WIDTH, 3.0);
-        assert_eq!(CIRCLE_DEFAULT_VALUE, 40);
-    }
-
-    #[test]
     fn effects_tick_duration_uses_integer_division() {
         // Qt：int(content->width() / fixPixel) * 1000
         assert_eq!(tick_duration_ms(200.0, 30.0), 6000);
@@ -1527,5 +2108,116 @@ mod tests {
         let s = WaterProgressState::new().with_value(99).with_elapsed_ms(1500.0);
         assert_eq!(s.value(), 99);
         assert_eq!(s.elapsed_ms(), 1500.0);
+    }
+
+    #[test]
+    fn liquid_gauge_fraction_and_baseline() {
+        assert_eq!(liquid_gauge_value_fraction(-1.0, 0.0, 100.0), 0.0);
+        assert_eq!(liquid_gauge_value_fraction(50.0, 0.0, 100.0), 0.5);
+        assert_eq!(liquid_gauge_value_fraction(120.0, 0.0, 100.0), 1.0);
+        assert_eq!(liquid_gauge_value_fraction(5.0, 10.0, 10.0), 0.0);
+        let inner = LiquidGaugeRect::new(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(liquid_gauge_baseline(inner, 0.0), 100.0);
+        assert_eq!(liquid_gauge_baseline(inner, 0.25), 75.0);
+        assert_eq!(liquid_gauge_baseline(inner, 1.0), 0.0);
+    }
+
+    #[test]
+    fn liquid_gauge_bounds_inset_by_outline() {
+        // 180×180、outline 2：outerInset = max(1, 2) = 2 → outer 176×176 @ (2,2)。
+        let outer = liquid_gauge_outer_bounds(180.0, 180.0, 2.0);
+        assert_eq!(outer, LiquidGaugeRect::new(2.0, 2.0, 176.0, 176.0));
+        // innerInset = 1 + 3 = 4 → 168×168 @ (6,6)。
+        let inner = liquid_gauge_inner_bounds(outer, 2.0, 3.0);
+        assert_eq!(inner, LiquidGaugeRect::new(6.0, 6.0, 168.0, 168.0));
+        // 非正方形：正方形按 min 边居中。
+        let wide = liquid_gauge_outer_bounds(300.0, 100.0, 2.0);
+        assert_eq!(wide.width, 96.0);
+        assert_eq!(wide.center_x(), 150.0);
+    }
+
+    #[test]
+    fn liquid_gauge_amplitude_attenuates_at_edges() {
+        assert_eq!(liquid_gauge_edge_attenuation(0.0), 0.0);
+        assert!((liquid_gauge_edge_attenuation(0.5) - 1.0).abs() < 1e-12);
+        assert!((liquid_gauge_amplitude(50.0, 100.0, 0.5) - 14.0).abs() < 1e-12); // min(50, 14)
+        assert_eq!(liquid_gauge_amplitude(6.0, 100.0, 0.0), 0.0);
+        assert_eq!(liquid_gauge_amplitude(6.0, 100.0, 0.5), 6.0);
+    }
+
+    #[test]
+    fn liquid_gauge_phase_wraps() {
+        assert!((liquid_gauge_phase_step(0.5, 1200.0, 2400.0) - 0.0).abs() < 1e-12);
+        assert!((liquid_gauge_phase_step(0.9, 1200.0, 2400.0) - 0.4).abs() < 1e-12);
+        assert!((liquid_gauge_phase_step(0.5, -600.0, 2400.0) - 0.25).abs() < 1e-12);
+        assert_eq!(liquid_gauge_phase_step(0.5, 100.0, 0.0), 0.5);
+    }
+
+    #[test]
+    fn liquid_gauge_text_size_and_format() {
+        assert_eq!(liquid_gauge_text_pixel_size(180.0, LiquidGaugeShape::Circle, 0.0), 32.0);
+        assert_eq!(liquid_gauge_text_pixel_size(180.0, LiquidGaugeShape::Pin, 0.0), 25.0);
+        assert_eq!(liquid_gauge_text_pixel_size(180.0, LiquidGaugeShape::Circle, 12.0), 12.0);
+        assert_eq!(liquid_gauge_text_pixel_size(10.0, LiquidGaugeShape::Circle, 0.0), 10.0);
+        assert_eq!(liquid_gauge_display_text("%p%", 50.0, 0.0, 100.0), "50%");
+        assert_eq!(liquid_gauge_display_text("%v/%m", 30.0, 0.0, 200.0), "30/200");
+        assert_eq!(liquid_gauge_display_text("%p", 1.0, 0.0, 3.0), "33");
+        assert_eq!(liquid_gauge_display_text("%p", 5.0, 5.0, 5.0), "0");
+    }
+
+    #[test]
+    fn liquid_shape_points_and_spans() {
+        let bounds = LiquidGaugeRect::new(0.0, 0.0, 100.0, 100.0);
+        let rect = liquid_shape_points(LiquidGaugeShape::Rect, bounds, 16);
+        assert_eq!(liquid_shape_span_at(&rect, 50.0), Some((0.0, 100.0)));
+        assert_eq!(liquid_shape_span_at(&rect, -1.0), None);
+
+        let tri = liquid_shape_points(LiquidGaugeShape::Triangle, bounds, 16);
+        assert_eq!(tri.len(), 3);
+        let (top, bottom) = liquid_shape_span_at(&tri, 25.0).unwrap();
+        assert!((top - 50.0).abs() < 1e-12);
+        assert!((bottom - 100.0).abs() < 1e-12);
+
+        let circle = liquid_shape_points(LiquidGaugeShape::Circle, bounds, 64);
+        let (ct, cb) = liquid_shape_span_at(&circle, 50.0).unwrap();
+        assert!((ct - 0.0).abs() < 1.0);
+        assert!((cb - 100.0).abs() < 1.0);
+
+        let pin = liquid_shape_points(LiquidGaugeShape::Pin, bounds, 64);
+        assert!(pin.len() > 40);
+        assert!(liquid_shape_span_at(&pin, 50.0).is_some());
+    }
+
+    #[test]
+    fn liquid_wave_polygon_clips_to_shape() {
+        let bounds = LiquidGaugeRect::new(0.0, 0.0, 100.0, 100.0);
+        let shape = liquid_shape_points(LiquidGaugeShape::Rect, bounds, 16);
+        let poly = liquid_wave_polygon(&shape, bounds, 50.0, 0.0, 0.0, 3, 10.0);
+        assert_eq!(poly.first(), Some(&(0.0, 100.0)));
+        assert_eq!(poly.last(), Some(&(100.0, 100.0)));
+        assert!(poly
+            .iter()
+            .all(|&(x, y)| (0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)));
+        // 无振幅时曲线贴基线。
+        let inner: Vec<f64> = poly[1..poly.len() - 1].iter().map(|p| p.1).collect();
+        assert!(inner.iter().all(|&y| (y - 50.0).abs() < 1e-12));
+        // 振幅被形状钳住：基线 5 + 振幅 50 → y 不下于 0。
+        let poly = liquid_wave_polygon(&shape, bounds, 5.0, 50.0, 0.0, 1, 1.0);
+        assert!(poly.iter().all(|&(_, y)| y >= -1e-12));
+    }
+
+    #[test]
+    fn liquid_gauge_state_advances_phase() {
+        let mut s = LiquidGaugeState::new();
+        assert_eq!(s.wave_amplitude, 6.0);
+        assert_eq!(s.wave_count, 3);
+        assert_eq!(s.shape, LiquidGaugeShape::Circle);
+        assert!(!s.is_running());
+        s.advance(1200.0);
+        assert!((s.phase() - 0.5).abs() < 1e-12);
+        s.advance(1200.0);
+        assert!(s.phase() < 1e-12);
+        let fixed = LiquidGaugeState::new().with_phase(1.25);
+        assert!((fixed.phase() - 0.25).abs() < 1e-12);
     }
 }

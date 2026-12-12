@@ -52,15 +52,64 @@
 //! 未实现（P2/后续）：跨窗口拖入（需要全局拖拽会话与 MIME，原版
 //! `insertFromMimeData*`）、滚动箭头（溢出时 QTabBar 自带滚动条替换为
 //! DIconButton 左右钮）、竖直 shape、圆形/三角 tab、双击事件。
+//!
+//! # Fluent 九种呈现样式（T3/A3）
+//!
+//! [`TabBar::style`] 可把组件切到 FluentUI3Style 的 `TabBarStyle` 九种呈现
+//! （`fluentui3styleproperties.h` 枚举；默认 [`TabBarStyle::Dtk`] 保持上面的
+//! DTabBar 观感，标题栏等既有用法不受影响）：
+//! Capsule / Pivot_Grow / Pivot_Slide / Pivot_Stretch / PillTabs（Fluent 默认）/
+//! Segmented_Slide / Segmented_Fade / Navigation / Segmented_WinUI3。
+//!
+//! 像素规格（fluentui3style.cpp `drawTabBarTabShape` 分发 + 各 draw*Tab +
+//! `sizeFromContents(CT_TabBarTab)`）：
+//! - 条高：基础 32；Pivot×3 = max(32, 6 + 文本行高 + 5 + 3 + 4)（本库 16px
+//!   DTK 字体行高 24 → 42）；Segmented_Slide/Fade = 32 + 10 = 42；
+//!   Capsule 只加宽（+30）不加高；Navigation 纵向条目高 32、相邻间隙 4。
+//! - 标签宽：沿用本库 DTK 基数（文本 + 50，`tab_width_for`）——Fluent 上游
+//!   继承宿主平台样式的宽度，几何重心在绘制层；Capsule 再 +30。
+//! - Pill：tab 矩形左右内缩（首/末 1、中间 2）、上下 2，圆角 2，1px
+//!   controlStrokePrimary 描边；底 = 选中 tabBarSelectedBackground（浅
+//!   #CECECE / 深 #525254）、hover tabBarHoverBackground（黑 7%/白 12%）、
+//!   常态 window()。Navigation 横向即 Pill（上游 `drawNavigationTab`
+//!   对非 West/East shape 直接转调 `drawPillTab`）。
+//! - Capsule：全矩形圆角 7；选中 =「底部两侧外扩 14px」的盖形
+//!   （buildRoundedPolyline 折线圆角化）；hover = 顶圆角块；常态不画、无描边。
+//! - Pivot×3：标签无任何底色，仅选中标签底部画 accent 指示条（3 高、圆角
+//!   1.5、定长 min(24, 宽−2×内缩) 居中；Grow/Slide 内缩 15、Stretch 20）。
+//!   Grow 300ms 从中心展开；Slide 200ms 定宽（min(fromW,toW)）中心
+//!   easeOutCubic 滑动；Stretch 450ms 先朝起点外缘拉伸（0.66 前相位）再
+//!   easeOutBack 微弹落位。
+//! - Segmented_Slide/Fade：tab 矩形左右内缩（首/末 4、中间各 2）、上下 4，
+//!   圆角 4（secondLevelRoundingRadius 默认）；非选中 hover/press 用
+//!   subtleHighlight/subtlePressed。Slide 的选中填充（tabBarSelectedBackground）
+//!   整块 300ms 线性滑动；Fade 新旧选中填充 600ms 交叉淡化。
+//! - Segmented_WinUI3：无内缩；非选中 hover/press 内缩 3 的圆角 4 块；选中 =
+//!   fillControlDefault（白 70%/白 6%）卡片 + 1px frameColorLight 描边 +
+//!   底部 16×2 accent 指示条（圆角 1、底距 3.5）120ms 生长，按下压扁半宽。
+//! - Navigation（纵向 West）：条目选中 tabBarSelectedBackground 圆角 4、
+//!   hover tabBarHoverBackground；左缘 3px accent 指示条（上下内缩 8）
+//!   160ms 从中心竖向生长；文字左对齐（左 5 = 指示条 3 + 间隙 2、右 8）。
+//! - 文字：选中/hover = textPrimary（浅 黑 89.56% / 深 白），常态 =
+//!   textSecondary（浅 黑 60.63% / 深 白 78.6%），居中。
+//!
+//! 动效真值：上游 `QNumberStyleAnimation::currentValue` 线性覆写了
+//! QVariantAnimation 的缓动，`animationValue` 直接读它——**所有
+//! `setEasingCurve(...)` 实际无效**，全部按线性时间推进；复合缓动只存在于
+//! Pivot_Stretch/Slide 自己的 lambda（smoothStep/easeOutCubic/easeOutBack）。
+//! 本实现按 motion 契约等价重写：`with_animation` 线性推进 + 纯函数缓动
+//! （时长与相位照抄），选中变化时推进代次重放（元素 id 携带 generation），
+//! reduce_motion 直落终态。未做（P2）：SegmentedSemiRound 胶囊化变体、
+//! WinUI3 按下压扁的 120ms 独立动画（现为即时 0.5 系数）。
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, font, hsla, linear_color_stop, linear_gradient, px, rgba, Animation, AnimationExt as _,
-    App, ClickEvent, ElementId, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, Pixels,
-    Point, RenderOnce, SharedString, TextRun, Window,
+    Animation, AnimationExt as _, App, ClickEvent, ElementId, Entity, Hsla, IntoElement,
+    MouseButton, MouseDownEvent, Pixels, Point, RenderOnce, SharedString, TextRun, Window, div,
+    font, hsla, linear_color_stop, linear_gradient, px, rgba,
 };
 
 use icons::DtkIcon;
@@ -154,6 +203,480 @@ pub fn tab_mask_color() -> Hsla {
 }
 
 // ---------------------------------------------------------------------------
+// Fluent 九种呈现样式（T3；fluentui3styleproperties.h TabBarStyle）
+// ---------------------------------------------------------------------------
+
+/// Fluent QTabBar 呈现样式（枚举值序同上游；`Dtk` 为本库扩展的默认档）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabBarStyle {
+    /// 既有 DTabBar（chameleon CE_TabBarTab）观感——T18 基础版，默认。
+    #[default]
+    Dtk,
+    /// 胶囊（=1）：选中「底部两侧外扩 14px、圆角 7」的盖形，hover 顶圆角块。
+    Capsule,
+    /// Pivot 生长（=2）：底部 24×3 指示条在新选中处从中心展开（300ms 线性）。
+    PivotGrow,
+    /// Pivot 滑动（=3）：定宽指示条中心 easeOutCubic 滑动（200ms）。
+    PivotSlide,
+    /// Pivot 拉伸（=4）：先朝起点外缘拉伸（前 0.66 相位）再 easeOutBack
+    /// 微弹落位（450ms）。
+    PivotStretch,
+    /// 药丸（=5，Fluent 默认）：每标签独立圆角 2 面板 + 1px 描边。
+    Pill,
+    /// Segmented 滑动（=6）：选中填充整块滑动（300ms 线性）。
+    SegmentedSlide,
+    /// Segmented 淡入淡出（=7）：新旧选中填充 600ms 交叉淡化。
+    SegmentedFade,
+    /// Navigation（=8）：纵向导航条目 + 左缘 3px 指示条生长（160ms）；
+    /// 上游横向 shape 退化为 Pill。
+    Navigation,
+    /// Segmented WinUI3（=9）：选中卡片 + 底部 16×2 指示条生长（120ms）。
+    SegmentedWinUI3,
+}
+
+impl TabBarStyle {
+    /// 全部 Fluent 样式（gallery 陈列顺序 = 上游枚举序）。
+    pub const ALL: [TabBarStyle; 9] = [
+        Self::Capsule,
+        Self::PivotGrow,
+        Self::PivotSlide,
+        Self::PivotStretch,
+        Self::Pill,
+        Self::SegmentedSlide,
+        Self::SegmentedFade,
+        Self::Navigation,
+        Self::SegmentedWinUI3,
+    ];
+
+    /// 是否 Segmented 三变体（共享内缩几何与选中底色）。
+    pub fn is_segmented(self) -> bool {
+        matches!(
+            self,
+            Self::SegmentedSlide | Self::SegmentedFade | Self::SegmentedWinUI3
+        )
+    }
+
+    /// 是否 Pivot 三变体（无标签底色、底部指示条）。
+    pub fn is_pivot(self) -> bool {
+        matches!(
+            self,
+            Self::PivotGrow | Self::PivotSlide | Self::PivotStretch
+        )
+    }
+}
+
+/// Fluent QTabBar 基础条高（CT_TabBarTab `setHeight(32)`）。
+pub const FLUENT_TAB_HEIGHT: f64 = 32.0;
+/// DTK 16px 字体行高（pivot 高度公式里 QFontMetrics.height 的对应物）。
+pub const FLUENT_TEXT_LINE_HEIGHT: f64 = 24.0;
+/// Pivot 指示条定长（pivotIndicatorPreferredWidth）。
+pub const PIVOT_INDICATOR_WIDTH: f64 = 24.0;
+/// Pivot 指示条高。
+pub const PIVOT_INDICATOR_HEIGHT: f64 = 3.0;
+/// Pivot Grow/Slide 指示条左右内缩（indicatorMargin）。
+pub const PIVOT_INDICATOR_MARGIN: f64 = 15.0;
+/// Pivot Stretch 指示条左右内缩。
+pub const PIVOT_STRETCH_INDICATOR_MARGIN: f64 = 20.0;
+/// Capsule 绘制圆角。
+pub const CAPSULE_RADIUS: f64 = 7.0;
+/// Capsule 选中形状底部两侧外扩（bottomArc）。
+pub const CAPSULE_BOTTOM_FLARE: f64 = 14.0;
+/// Capsule 宽度增量（CT_TabBarTab width + 30）。
+pub const CAPSULE_EXTRA_WIDTH: f64 = 30.0;
+/// Pill 圆角。
+pub const PILL_RADIUS: f64 = 2.0;
+/// Segmented 圆角（secondLevelRoundingRadius 静态默认 4）。
+pub const SEGMENTED_RADIUS: f64 = 4.0;
+/// Segmented 首/末段外缘水平内缩（selectionOuterMarginH）。
+pub const SEGMENTED_OUTER_MARGIN_H: f64 = 4.0;
+/// Segmented 相邻段每侧内缩（selectionInnerSpacingH / 2）。
+pub const SEGMENTED_INNER_HALF: f64 = 2.0;
+/// Segmented 上下内缩（selectionMarginV）。
+pub const SEGMENTED_MARGIN_V: f64 = 4.0;
+/// Segmented Slide/Fade 条高（32 + 10）。
+pub const SEGMENTED_BAR_HEIGHT: f64 = FLUENT_TAB_HEIGHT + 10.0;
+/// Segmented WinUI3 底部指示条目标宽。
+pub const WINUI3_INDICATOR_WIDTH: f64 = 16.0;
+/// Segmented WinUI3 底部指示条高。
+pub const WINUI3_INDICATOR_HEIGHT: f64 = 2.0;
+/// Segmented WinUI3 指示条顶距条目底缘（bottom − 3.5）。
+pub const WINUI3_INDICATOR_BOTTOM_GAP: f64 = 3.5;
+/// Segmented WinUI3 悬停/按下矩形四边内缩。
+pub const WINUI3_HOVER_INSET: f64 = 3.0;
+/// Navigation 左缘指示条宽。
+pub const NAV_INDICATOR_WIDTH: f64 = 3.0;
+/// Navigation 指示条上下内缩（indicatorInset）。
+pub const NAV_INDICATOR_INSET: f64 = 8.0;
+/// Navigation 纵向条目高（CT_TabBarTab 32）。
+pub const NAV_ITEM_HEIGHT: f64 = 32.0;
+/// Navigation 纵向相邻条目间隙（navigationSpacingV，各占 2）。
+pub const NAV_ITEM_SPACING: f64 = 4.0;
+/// Navigation 文字左起点（指示条 3 + 间隙 2）。
+pub const NAV_CONTENT_LEADING: f64 = 5.0;
+/// Navigation 文字右侧留白。
+pub const NAV_CONTENT_TRAILING: f64 = 8.0;
+/// 指示器动效时长（ms，QNumberStyleAnimation setDuration；全部线性推进）。
+pub const PIVOT_GROW_MS: u64 = 300;
+/// Pivot Slide 时长。
+pub const PIVOT_SLIDE_MS: u64 = 200;
+/// Pivot Stretch 时长。
+pub const PIVOT_STRETCH_MS: u64 = 450;
+/// Segmented Slide 时长。
+pub const SEGMENTED_SLIDE_MS: u64 = 300;
+/// Segmented Fade 时长（上游 setEasingCurve(InOutCubic) 被线性覆写，实际线性）。
+pub const SEGMENTED_FADE_MS: u64 = 600;
+/// Segmented WinUI3 选中指示条时长。
+pub const WINUI3_SELECT_MS: u64 = 120;
+/// Navigation 指示条时长。
+pub const NAV_INDICATOR_MS: u64 = 160;
+
+/// 条高（CT_TabBarTab）：Pivot = max(32, 6+行高+5+3+4)；Segmented_Slide/Fade
+/// = 42；其余 32（Navigation 为纵向条目高，另见 [`NAV_ITEM_HEIGHT`]）。
+pub fn fluent_bar_height(style: TabBarStyle) -> f64 {
+    match style {
+        TabBarStyle::PivotGrow | TabBarStyle::PivotSlide | TabBarStyle::PivotStretch => {
+            (6.0 + FLUENT_TEXT_LINE_HEIGHT + 5.0 + PIVOT_INDICATOR_HEIGHT + 4.0)
+                .max(FLUENT_TAB_HEIGHT)
+        }
+        TabBarStyle::SegmentedSlide | TabBarStyle::SegmentedFade => SEGMENTED_BAR_HEIGHT,
+        _ => FLUENT_TAB_HEIGHT,
+    }
+}
+
+/// Fluent winUI3 色板中标签条相关色（fluentui3colors.h 浅/深两套实测值）。
+#[derive(Clone, Copy, Debug)]
+pub struct FluentTabColors {
+    /// subtleHighlightColor：非选中悬停底。
+    pub subtle_hover: Hsla,
+    /// subtlePressedColor：非选中按下底。
+    pub subtle_pressed: Hsla,
+    /// frameColorLight / controlStrokePrimary：描边（两常量浅深同值）。
+    pub stroke: Hsla,
+    /// fillControlDefault：WinUI3 选中卡片底。
+    pub fill_default: Hsla,
+    /// tabBarSelectedBackground：Pill/Segmented/Navigation 选中底。
+    pub selected_bg: Hsla,
+    /// tabBarHoverBackground：Pill/Capsule/Navigation 悬停底。
+    pub hover_bg: Hsla,
+    /// textPrimary：选中/hover 文字。
+    pub ink_primary: Hsla,
+    /// textSecondary：常态文字。
+    pub ink_secondary: Hsla,
+}
+
+/// 深浅模式对应的标签条色板。
+pub fn fluent_tab_colors(dark: bool) -> FluentTabColors {
+    if dark {
+        FluentTabColors {
+            subtle_hover: rgba(0xFFFFFF0F).into(),   // 白 6.05%
+            subtle_pressed: rgba(0xFFFFFF0B).into(), // 白 4.19%
+            stroke: rgba(0xFFFFFF12).into(),
+            fill_default: rgba(0xFFFFFF0F).into(), // 白 6.05%
+            selected_bg: rgba(0x525254FF).into(),
+            hover_bg: rgba(0xFFFFFF1F).into(), // 白 12%
+            ink_primary: rgba(0xFFFFFFFF).into(),
+            ink_secondary: rgba(0xFFFFFFC8).into(), // 白 78.6%
+        }
+    } else {
+        FluentTabColors {
+            subtle_hover: rgba(0x0000000A).into(),   // 黑 4%
+            subtle_pressed: rgba(0x0000000E).into(), // 黑 5.5%
+            stroke: rgba(0x0000000F).into(),
+            fill_default: rgba(0xFFFFFFB3).into(), // 白 70%
+            selected_bg: rgba(0xCECECEFF).into(),
+            hover_bg: rgba(0x00000012).into(),      // 黑 18/255
+            ink_primary: rgba(0x000000E4).into(),   // 黑 89.56%
+            ink_secondary: rgba(0x0000009B).into(), // 黑 60.63%
+        }
+    }
+}
+
+/// Pill 标签绘制矩形（相对条）：左右内缩（首/末 1、中间 2）、上下 2，
+/// 高 28（32 − 2×2）。
+pub fn pill_tab_rect(hit: (f64, f64), first: bool, last: bool) -> (f64, f64, f64, f64) {
+    let left = if first { 1.0 } else { 2.0 };
+    let right = if last { 1.0 } else { 2.0 };
+    (
+        hit.0 + left,
+        2.0,
+        (hit.1 - left - right).max(0.0),
+        FLUENT_TAB_HEIGHT - 4.0,
+    )
+}
+
+/// Segmented_Slide/Fade 标签绘制矩形（相对条）：左右内缩（首/末 4、中间
+/// 各 2）、上下 4（42 高条 → 绘制高 34）。
+pub fn segmented_tab_rect(hit: (f64, f64), first: bool, last: bool) -> (f64, f64, f64, f64) {
+    let left = if first {
+        SEGMENTED_OUTER_MARGIN_H
+    } else {
+        SEGMENTED_INNER_HALF
+    };
+    let right = if last {
+        SEGMENTED_OUTER_MARGIN_H
+    } else {
+        SEGMENTED_INNER_HALF
+    };
+    (
+        hit.0 + left,
+        SEGMENTED_MARGIN_V,
+        (hit.1 - left - right).max(0.0),
+        SEGMENTED_BAR_HEIGHT - 2.0 * SEGMENTED_MARGIN_V,
+    )
+}
+
+/// Navigation 纵向条目矩形：条目高 32，非首条目顶部让 2、非末条目底部让 2
+/// （相邻条目间隙 4）；同宽 `item_w` 纵向堆叠。
+pub fn navigation_item_rects(count: usize, item_w: f64) -> Vec<IndicatorRect> {
+    (0..count)
+        .map(|i| {
+            let top = if i == 0 { 0.0 } else { NAV_ITEM_SPACING / 2.0 };
+            let bottom = if i + 1 == count {
+                0.0
+            } else {
+                NAV_ITEM_SPACING / 2.0
+            };
+            IndicatorRect::new(
+                0.0,
+                (i as f64 * NAV_ITEM_HEIGHT + top) as f32,
+                item_w as f32,
+                (NAV_ITEM_HEIGHT - top - bottom) as f32,
+            )
+        })
+        .collect()
+}
+
+/// Pivot 指示条目标矩形（条内坐标）：定长 min(24, 宽−2×内缩) 水平居中，
+/// 贴条目底缘、高 3。
+pub fn pivot_indicator_target(item: IndicatorRect, margin: f64) -> IndicatorRect {
+    let inner = (f64::from(item.width) - 2.0 * margin).max(0.0);
+    let w = PIVOT_INDICATOR_WIDTH.min(inner);
+    let x = f64::from(item.x) + margin + (inner - w) / 2.0;
+    let y = f64::from(item.bottom()) - PIVOT_INDICATOR_HEIGHT;
+    IndicatorRect::new(x as f32, y as f32, w as f32, PIVOT_INDICATOR_HEIGHT as f32)
+}
+
+/// Pivot_Grow：宽度 `target.width × t`、中心不动地展开。
+pub fn pivot_grow_rect(target: IndicatorRect, t: f32) -> IndicatorRect {
+    let t = t.clamp(0.0, 1.0);
+    let w = target.width * t;
+    IndicatorRect::new(
+        target.x + (target.width - w) / 2.0,
+        target.y,
+        w,
+        target.height,
+    )
+}
+
+/// Pivot_Slide：定宽 min(fromW,toW)，中心 easeOutCubic 插值、顶 smoothStep。
+pub fn pivot_slide_rect(from: IndicatorRect, to: IndicatorRect, t: f32) -> IndicatorRect {
+    let t = t.clamp(0.0, 1.0);
+    let bar_w = from.width.min(to.width);
+    let center = from.center_x() + (to.center_x() - from.center_x()) * ease_out_cubic(t);
+    let top = from.y + (to.y - from.y) * smooth_step(t);
+    IndicatorRect::new(center - bar_w / 2.0, top, bar_w, from.height)
+}
+
+/// Pivot_Stretch 全相位指示条（drawPivotStretchingTab indicatorRect 逐式移植）：
+/// - 两端几乎不动（< 0.5px）：smoothStep 直插；
+/// - p < 0.66：朝起点外侧 tab 缘拉伸（releaseProgress，延迟 0.34）；
+/// - p ≥ 0.66：settle（延迟 0.04）——回缩 retractSpan = min(toW×0.32, 20)
+///   配 easeOutCubic、落位端 easeOutBack 微弹 + 正弦 micro-bounce。
+pub fn pivot_stretch_rect(from: IndicatorRect, to: IndicatorRect, t: f32) -> IndicatorRect {
+    let p = t.clamp(0.0, 1.0);
+    let margin = PIVOT_STRETCH_INDICATOR_MARGIN as f32;
+    let start_right = from.right();
+    let moving_right = to.x >= from.x;
+    let start_tab_left = from.x - margin;
+    let start_tab_right = start_right + margin;
+
+    let (mut draw_left, mut draw_right);
+    if (to.x - from.x).abs() < 0.5 {
+        let s = smooth_step(p);
+        draw_left = from.x + (to.x - from.x) * s;
+        draw_right = start_right + (to.right() - start_right) * s;
+    } else if p < 0.66 {
+        let stretch_t = fluent_release_progress(p / 0.66, 0.34);
+        if moving_right {
+            draw_left = from.x;
+            draw_right = start_right + (start_tab_right - start_right) * stretch_t;
+        } else {
+            draw_left = from.x + (start_tab_left - from.x) * stretch_t;
+            draw_right = start_right;
+        }
+    } else {
+        let settle_t = fluent_settle_progress((p - 0.66) / 0.34, 0.04);
+        let width_t = ease_out_cubic(settle_t);
+        let settle_back_t = ease_out_back(settle_t);
+        let retract = (f64::from(to.width) * 0.32).min(20.0) as f32;
+        let bounce = (settle_t * std::f32::consts::PI).sin() * (1.0 - settle_t) * 0.9;
+        if moving_right {
+            draw_left = retract + (to.x - retract) * width_t;
+            draw_right = to.right() + bounce * (1.0 - settle_back_t);
+        } else {
+            draw_left = to.x - bounce * (1.0 - settle_back_t);
+            draw_right = to.right() + retract + (to.right() - (to.right() + retract)) * width_t;
+        }
+    }
+    if draw_right < draw_left {
+        std::mem::swap(&mut draw_left, &mut draw_right);
+    }
+    let s = smooth_step(p);
+    IndicatorRect::new(
+        draw_left,
+        from.y + (to.y - from.y) * s,
+        (draw_right - draw_left).max(0.0),
+        from.height + (to.height - from.height) * s,
+    )
+}
+
+/// Segmented_WinUI3 底部指示条：宽 16×t×(1 − 0.5×squish) 居中，顶 =
+/// 条目底 − 3.5、高 2、圆角 1。
+pub fn winui3_indicator_rect(item: IndicatorRect, t: f32, squish: f32) -> IndicatorRect {
+    let w =
+        WINUI3_INDICATOR_WIDTH as f32 * t.clamp(0.0, 1.0) * (1.0 - 0.5 * squish.clamp(0.0, 1.0));
+    let x = item.x + (item.width - w) / 2.0;
+    let y = item.bottom() - WINUI3_INDICATOR_BOTTOM_GAP as f32;
+    IndicatorRect::new(x, y, w, WINUI3_INDICATOR_HEIGHT as f32)
+}
+
+/// Navigation 左缘指示条：宽 3、上下内缩 8，从中心竖向生长（高 × t）。
+pub fn navigation_indicator_rect(item: IndicatorRect, t: f32) -> IndicatorRect {
+    let full = (item.height - NAV_INDICATOR_INSET as f32 * 2.0).max(0.0);
+    let h = full * t.clamp(0.0, 1.0);
+    let y = item.y + NAV_INDICATOR_INSET as f32 + (full - h) / 2.0;
+    IndicatorRect::new(item.x, y, NAV_INDICATOR_WIDTH as f32, h)
+}
+
+/// easeOutCubic（Pivot_Slide / Stretch settle 宽度）。
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    1.0 - inv * inv * inv
+}
+
+/// smoothStep（t²(3−2t)；Pivot 顶边 / Stretch 直插分支）。
+pub fn smooth_step(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// easeOutBack（s = 1.15；Stretch settle 落位端微弹，中段过冲 > 1）。
+pub fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let x = t - 1.0;
+    const S: f32 = 1.15;
+    1.0 + (S + 1.0) * x * x * x + S * x * x
+}
+
+/// Stretch 相位延迟（delayPortion 前恒 0，之后重新归一）。
+pub fn fluent_delayed_progress(t: f32, delay_portion: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= delay_portion {
+        0.0
+    } else {
+        ((t - delay_portion) / (1.0 - delay_portion)).clamp(0.0, 1.0)
+    }
+}
+
+/// Stretch 拉伸进度（easeOutCubic(delayed²)）。
+pub fn fluent_release_progress(t: f32, delay_portion: f32) -> f32 {
+    let d = fluent_delayed_progress(t, delay_portion);
+    if d <= 0.0 { 0.0 } else { ease_out_cubic(d * d) }
+}
+
+/// Stretch settle 进度（smoothStep(delayed³)）。
+pub fn fluent_settle_progress(t: f32, delay_portion: f32) -> f32 {
+    let d = fluent_delayed_progress(t, delay_portion);
+    if d <= 0.0 {
+        0.0
+    } else {
+        smooth_step(d * d * d)
+    }
+}
+
+/// 圆角折线的绘图指令（buildRoundedPolyline 的 Rust 版）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathSeg {
+    /// 起笔。
+    MoveTo(f64, f64),
+    /// 直线。
+    LineTo(f64, f64),
+    /// 三次贝塞尔（quadTo 的等效升阶：c1 = start + ⅔(ctrl−start)、
+    /// c2 = end + ⅔(ctrl−end)）。
+    CubicTo {
+        /// 终点。
+        to: (f64, f64),
+        /// 控制点 1。
+        c1: (f64, f64),
+        /// 控制点 2。
+        c2: (f64, f64),
+    },
+}
+
+/// 折线圆角化：相邻边夹角处用二次贝塞尔（升阶为三次）内切圆角，半径
+/// 钳到相邻段长的一半；共线点直通；首尾点保持尖角（Qt 语义一致）。
+pub fn rounded_polyline(points: &[(f64, f64)], radius: f64) -> Vec<PathSeg> {
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let mut segs = vec![PathSeg::MoveTo(points[0].0, points[0].1)];
+    for w in points.windows(3) {
+        let (p0, p1, p2) = (w[0], w[1], w[2]);
+        let (v1x, v1y) = (p1.0 - p0.0, p1.1 - p0.1);
+        let (v2x, v2y) = (p2.0 - p1.0, p2.1 - p1.1);
+        let l1 = (v1x * v1x + v1y * v1y).sqrt();
+        let l2 = (v2x * v2x + v2y * v2y).sqrt();
+        if l1 <= 0.0 || l2 <= 0.0 {
+            continue;
+        }
+        let dot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        if dot > 0.999 {
+            segs.push(PathSeg::LineTo(p1.0, p1.1));
+            continue;
+        }
+        let r = radius.min(l1 / 2.0).min(l2 / 2.0).max(0.0);
+        let (u1x, u1y, u2x, u2y) = (v1x / l1, v1y / l1, v2x / l2, v2y / l2);
+        let before = (p1.0 - r * u1x, p1.1 - r * u1y);
+        let after = (p1.0 + r * u2x, p1.1 + r * u2y);
+        segs.push(PathSeg::LineTo(before.0, before.1));
+        // quadTo(ctrl = p1, to = after) 升阶。
+        let c1 = (
+            before.0 + (p1.0 - before.0) * 2.0 / 3.0,
+            before.1 + (p1.1 - before.1) * 2.0 / 3.0,
+        );
+        let c2 = (
+            after.0 + (p1.0 - after.0) * 2.0 / 3.0,
+            after.1 + (p1.1 - after.1) * 2.0 / 3.0,
+        );
+        segs.push(PathSeg::CubicTo { to: after, c1, c2 });
+    }
+    segs.push(PathSeg::LineTo(
+        points[points.len() - 1].0,
+        points[points.len() - 1].1,
+    ));
+    segs
+}
+
+/// Capsule 选中形状的折线点（盖形：底缘两端外扩 [`CAPSULE_BOTTOM_FLARE`]）。
+pub fn capsule_selected_points(w: f64, h: f64) -> Vec<(f64, f64)> {
+    let flare = CAPSULE_BOTTOM_FLARE;
+    vec![
+        (-flare, h),
+        (0.0, h),
+        (0.0, 0.0),
+        (w, 0.0),
+        (w, h),
+        (w + flare, h),
+    ]
+}
+
+/// Capsule 悬停形状的折线点（顶圆角块：底缘不外扩）。
+pub fn capsule_hover_points(w: f64, h: f64) -> Vec<(f64, f64)> {
+    vec![(0.0, h), (0.0, 0.0), (w, 0.0), (w, h)]
+}
+
+// ---------------------------------------------------------------------------
 // 真值纯函数（单测锚点）
 // ---------------------------------------------------------------------------
 
@@ -189,9 +712,7 @@ pub fn layout_tab_rects(widths: &[f64]) -> Vec<(f64, f64)> {
 
 /// 命中测试：x 落在哪个标签的命中矩形内。
 pub fn tab_index_at(x: f64, rects: &[(f64, f64)]) -> Option<usize> {
-    rects
-        .iter()
-        .position(|&(rx, rw)| x >= rx && x < rx + rw)
+    rects.iter().position(|&(rx, rw)| x >= rx && x < rx + rw)
 }
 
 /// 标签绘制矩形（相对 bar）：left/top/w/h。
@@ -269,12 +790,7 @@ pub fn moved_tab_index(from: usize, insert: usize, count: usize) -> usize {
         return 0;
     }
     let insert = insert.min(count);
-    if insert > from {
-        insert - 1
-    } else {
-        insert
-    }
-    .min(count - 1)
+    if insert > from { insert - 1 } else { insert }.min(count - 1)
 }
 
 /// 预览顺序：拖动 `from` 到插入位 `insert` 时的显示顺序。
@@ -427,6 +943,14 @@ pub struct TabBarState {
     scroll_offset: f64,
     /// 溢出时两端滚动按钮占用的内缩（16px；无溢出为 0）。
     scroll_inset: f64,
+    /// Fluent 样式（T3）：指示器动画起点下标（旧选中；None = 无动画直落终态）。
+    fluent_anim_from: Option<usize>,
+    /// Fluent 样式：指示器动画终点下标（= 当前选中）。
+    fluent_anim_to: Option<usize>,
+    /// Fluent 样式：指示器动画代次（选中变化 +1；进动画元素 id 以重放）。
+    fluent_generation: u64,
+    /// Fluent 样式：左键按下中的标签（WinUI3 press 底色/指示条压扁）。
+    fluent_pressed: Option<usize>,
 }
 
 impl Default for TabBarState {
@@ -451,6 +975,10 @@ impl TabBarState {
             max_tab_width: f64::INFINITY,
             scroll_offset: 0.0,
             scroll_inset: 0.0,
+            fluent_anim_from: None,
+            fluent_anim_to: None,
+            fluent_generation: 0,
+            fluent_pressed: None,
         }
     }
 
@@ -708,7 +1236,13 @@ impl TabBarState {
         DragEnd::Reorder(press.index, to)
     }
 
-    fn measure_widths(&self, cx: &App, window: &mut Window, closable: bool, mode: SizeMode) -> Vec<f64> {
+    fn measure_widths(
+        &self,
+        cx: &App,
+        window: &mut Window,
+        closable: bool,
+        mode: SizeMode,
+    ) -> Vec<f64> {
         self.measure_layout(cx, window, closable, mode).1
     }
 
@@ -753,6 +1287,8 @@ impl TabBarState {
 pub struct TabBar {
     id: ElementId,
     state: Entity<TabBarState>,
+    /// Fluent 呈现样式（默认 Dtk = 既有 DTabBar 观感）。
+    style: TabBarStyle,
     closable: bool,
     movable: bool,
     add_button: bool,
@@ -771,6 +1307,7 @@ impl TabBar {
         Self {
             id: id.into(),
             state: state.clone(),
+            style: TabBarStyle::Dtk,
             closable: false,
             movable: false,
             add_button: true,
@@ -788,6 +1325,13 @@ impl TabBar {
     /// tabsClosable：显示关闭钮（选中/hover 的标签）并增加标签宽 10。
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
+        self
+    }
+
+    /// Fluent QTabBar 呈现样式（T3 九样式；默认 [`TabBarStyle::Dtk`]。
+    /// Fluent 档不含关闭钮/添加钮/拖拽重排，点击即选中）。
+    pub fn style(mut self, style: TabBarStyle) -> Self {
+        self.style = style;
         self
     }
 
@@ -865,6 +1409,9 @@ impl TabBar {
 
 impl RenderOnce for TabBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.style != TabBarStyle::Dtk {
+            return self.render_fluent(window, cx);
+        }
         let p = cx.dtk_palette().clone();
         let dark = cx.dtk_is_dark();
         let mode = cx.dtk_theme().size_mode();
@@ -1115,32 +1662,33 @@ impl RenderOnce for TabBar {
                         let mut bg1 = selected_bg;
                         bg1.a = 100.0 / 255.0;
                         let h = (ph_ - 10.0) as f32;
-                        el = el.child(
-                            div()
-                                .absolute()
-                                .left(px(fade_start as f32))
-                                .top(px(5.))
-                                .w(px((fade_stop - fade_start).max(0.001) as f32))
-                                .h(px(h))
-                                .bg(linear_gradient(
-                                    90.0,
-                                    linear_color_stop(bg0, 0.0),
-                                    linear_color_stop(bg1, 1.0),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(fade_stop as f32))
-                                .top(px(5.))
-                                .w(px((fade_end - fade_stop).max(0.001) as f32))
-                                .h(px(h))
-                                .bg(linear_gradient(
-                                    90.0,
-                                    linear_color_stop(bg1, 0.0),
-                                    linear_color_stop(selected_bg, 1.0),
-                                )),
-                        );
+                        el = el
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(fade_start as f32))
+                                    .top(px(5.))
+                                    .w(px((fade_stop - fade_start).max(0.001) as f32))
+                                    .h(px(h))
+                                    .bg(linear_gradient(
+                                        90.0,
+                                        linear_color_stop(bg0, 0.0),
+                                        linear_color_stop(bg1, 1.0),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(fade_stop as f32))
+                                    .top(px(5.))
+                                    .w(px((fade_end - fade_stop).max(0.001) as f32))
+                                    .h(px(h))
+                                    .bg(linear_gradient(
+                                        90.0,
+                                        linear_color_stop(bg1, 0.0),
+                                        linear_color_stop(selected_bg, 1.0),
+                                    )),
+                            );
                     }
                 }
             }
@@ -1148,8 +1696,7 @@ impl RenderOnce for TabBar {
             // 关闭钮（仅选中标签显示；点击只关闭，不选中/不拖拽）
             if show_close {
                 let circle_inset = (TAB_CLOSE_SIZE - TAB_CLOSE_CIRCLE) / 2.0;
-                let close_left =
-                    pw_ - TAB_CLOSE_RIGHT_MARGIN - TAB_CLOSE_SIZE + circle_inset;
+                let close_left = pw_ - TAB_CLOSE_RIGHT_MARGIN - TAB_CLOSE_SIZE + circle_inset;
                 let close_top = (ph_ - TAB_CLOSE_SIZE) / 2.0 + circle_inset;
                 let glyph = px(TAB_CLOSE_X_SIZE as f32);
                 el = el.child(
@@ -1182,31 +1729,28 @@ impl RenderOnce for TabBar {
                             }
                         })
                         .child(
-                            div()
+                            div().w(glyph).h(glyph).child(
+                                gpui_kit::canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, window, _| {
+                                        let (x0, y0) = (bounds.origin.x, bounds.origin.y);
+                                        let (x1, y1) =
+                                            (bounds.origin.x + glyph, bounds.origin.y + glyph);
+                                        let mut path = gpui_kit::PathBuilder::stroke(px(
+                                            TAB_CLOSE_X_STROKE as f32,
+                                        ));
+                                        path.move_to(gpui_kit::point(x0, y0));
+                                        path.line_to(gpui_kit::point(x1, y1));
+                                        path.move_to(gpui_kit::point(x1, y0));
+                                        path.line_to(gpui_kit::point(x0, y1));
+                                        if let Ok(path) = path.build() {
+                                            window.paint_path(path, close_color);
+                                        }
+                                    },
+                                )
                                 .w(glyph)
-                                .h(glyph)
-                                .child(
-                                    gpui_kit::canvas(
-                                        |_, _, _| (),
-                                        move |bounds, _, window, _| {
-                                            let (x0, y0) = (bounds.origin.x, bounds.origin.y);
-                                            let (x1, y1) =
-                                                (bounds.origin.x + glyph, bounds.origin.y + glyph);
-                                            let mut path = gpui_kit::PathBuilder::stroke(px(
-                                                TAB_CLOSE_X_STROKE as f32,
-                                            ));
-                                            path.move_to(gpui_kit::point(x0, y0));
-                                            path.line_to(gpui_kit::point(x1, y1));
-                                            path.move_to(gpui_kit::point(x1, y0));
-                                            path.line_to(gpui_kit::point(x0, y1));
-                                            if let Ok(path) = path.build() {
-                                                window.paint_path(path, close_color);
-                                            }
-                                        },
-                                    )
-                                    .w(glyph)
-                                    .h(glyph),
-                                ),
+                                .h(glyph),
+                            ),
                         ),
                 );
             }
@@ -1283,9 +1827,8 @@ impl RenderOnce for TabBar {
                                 let y = bounds.origin.y;
                                 let mid = px((TAB_ADD_PLUS_SIZE / 2.0) as f32);
                                 let size = px(TAB_ADD_PLUS_SIZE as f32);
-                                let mut path = gpui_kit::PathBuilder::stroke(px(
-                                    TAB_ADD_PLUS_STROKE as f32,
-                                ));
+                                let mut path =
+                                    gpui_kit::PathBuilder::stroke(px(TAB_ADD_PLUS_STROKE as f32));
                                 path.move_to(gpui_kit::point(x, y + mid));
                                 path.line_to(gpui_kit::point(x + size, y + mid));
                                 path.move_to(gpui_kit::point(x + mid, y));
@@ -1332,7 +1875,10 @@ impl RenderOnce for TabBar {
                 };
                 scroll_buttons.push(
                     div()
-                        .id(child_id(&id, if left { "scroll-left" } else { "scroll-right" }))
+                        .id(child_id(
+                            &id,
+                            if left { "scroll-left" } else { "scroll-right" },
+                        ))
                         .absolute()
                         .left(px(x as f32))
                         .top(px(0.))
@@ -1441,7 +1987,9 @@ impl RenderOnce for TabBar {
                 if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
                     return;
                 }
-                let widths = state_down.read(cx).measure_widths(cx, window, closable, mode);
+                let widths = state_down
+                    .read(cx)
+                    .measure_widths(cx, window, closable, mode);
                 let rects = layout_tab_rects(&widths);
                 // 只有按在标签上才消费：否则标题栏会把空白区当成可拖动区
                 // （QTabBar 空白处的 mousePressEvent 也会 ignore 并上交）。
@@ -1523,37 +2071,47 @@ impl RenderOnce for TabBar {
                     DragEnd::None => {}
                 }
             })
-            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-                let x = state_right.read(cx).local_x(f32::from(event.position.x))
-                    + state_right.read(cx).scroll_offset;
-                let y = state_right.read(cx).local_y(f32::from(event.position.y));
-                if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
-                    return;
-                }
-                let widths = state_right.read(cx).measure_widths(cx, window, closable, mode);
-                let rects = layout_tab_rects(&widths);
-                if let Some(i) = tab_index_at(x, &rects) {
-                    if let Some(cb) = on_context_menu.as_ref() {
-                        cb(&i, &event.position, window, cx);
+            .on_mouse_down(
+                MouseButton::Right,
+                move |event: &MouseDownEvent, window, cx| {
+                    let x = state_right.read(cx).local_x(f32::from(event.position.x))
+                        + state_right.read(cx).scroll_offset;
+                    let y = state_right.read(cx).local_y(f32::from(event.position.y));
+                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
+                        return;
                     }
-                }
-            })
-            .on_mouse_down(MouseButton::Middle, move |event: &MouseDownEvent, window, cx| {
-                let x = state_middle.read(cx).local_x(f32::from(event.position.x))
-                    + state_middle.read(cx).scroll_offset;
-                let y = state_middle.read(cx).local_y(f32::from(event.position.y));
-                if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
-                    return;
-                }
-                let widths = state_middle.read(cx).measure_widths(cx, window, closable, mode);
-                let rects = layout_tab_rects(&widths);
-                if let Some(i) = tab_index_at(x, &rects) {
-                    // 原版 `handleMiddleButtonClick` 只发 tabCloseRequested，不选中。
-                    if let Some(cb) = on_close_middle.as_ref() {
-                        cb(&i, window, cx);
+                    let widths = state_right
+                        .read(cx)
+                        .measure_widths(cx, window, closable, mode);
+                    let rects = layout_tab_rects(&widths);
+                    if let Some(i) = tab_index_at(x, &rects) {
+                        if let Some(cb) = on_context_menu.as_ref() {
+                            cb(&i, &event.position, window, cx);
+                        }
                     }
-                }
-            })
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                move |event: &MouseDownEvent, window, cx| {
+                    let x = state_middle.read(cx).local_x(f32::from(event.position.x))
+                        + state_middle.read(cx).scroll_offset;
+                    let y = state_middle.read(cx).local_y(f32::from(event.position.y));
+                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
+                        return;
+                    }
+                    let widths = state_middle
+                        .read(cx)
+                        .measure_widths(cx, window, closable, mode);
+                    let rects = layout_tab_rects(&widths);
+                    if let Some(i) = tab_index_at(x, &rects) {
+                        // 原版 `handleMiddleButtonClick` 只发 tabCloseRequested，不选中。
+                        if let Some(cb) = on_close_middle.as_ref() {
+                            cb(&i, window, cx);
+                        }
+                    }
+                },
+            )
             .children(selection_indicator)
             .children(tabs)
             .children(flashes)
@@ -1571,6 +2129,637 @@ impl RenderOnce for TabBar {
                         .occlude(),
                 )
             })
+            .into_any_element()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fluent 九样式渲染（T3）
+// ---------------------------------------------------------------------------
+
+/// 通用指示条层：`frame(t)` 给出动画矩形；`animated` 为假（reduce_motion /
+/// 首次选中）直落终态，为真按 `ms` 线性推进（id 携带代次以重放）。
+fn push_indicator(
+    paint: &mut Vec<gpui_kit::AnyElement>,
+    anim_id: ElementId,
+    animated: bool,
+    frame: impl Fn(f32) -> IndicatorRect + 'static,
+    ms: u64,
+    color: Hsla,
+    radius: f32,
+) {
+    let body = move |r: IndicatorRect| {
+        div()
+            .absolute()
+            .left(px(r.x))
+            .top(px(r.y))
+            .w(px(r.width))
+            .h(px(r.height))
+            .child(div().size_full().rounded(px(radius)).bg(color))
+    };
+    if animated {
+        let r0 = frame(0.0);
+        paint.push(
+            body(r0)
+                .with_animation(
+                    anim_id,
+                    Animation::new(Duration::from_millis(ms)),
+                    move |el, t| {
+                        let r = frame(t);
+                        el.left(px(r.x)).top(px(r.y)).w(px(r.width)).h(px(r.height))
+                    },
+                )
+                .into_any_element(),
+        );
+    } else {
+        paint.push(body(frame(1.0)).into_any_element());
+    }
+}
+
+impl TabBar {
+    /// Fluent 九样式渲染路径。全部绘制（底色/指示条/canvas 形状）进
+    /// 底层 `paint`，标签 div 只承载文字与交互——文字恒在填充之上。
+    fn render_fluent(self, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+        let style = self.style;
+        let id = self.id.clone();
+        let state = self.state.clone();
+        let p = cx.dtk_palette().clone();
+        let dark = cx.dtk_is_dark();
+        let reduce = cx.reduce_motion();
+        let mode = SizeMode::Normal;
+        let family = cx.dtk_font().effective_family();
+        let c = fluent_tab_colors(dark);
+        let accent = p.highlight().to_hsla();
+        let vertical = style == TabBarStyle::Navigation;
+        let horizontal_bar_h = fluent_bar_height(style);
+
+        // ---- 布局：Navigation 同宽纵向堆叠；其余横条逐标签宽度。
+        let mut item_widths: Vec<f64> = {
+            let s = state.read(cx);
+            s.measure_layout(cx, window, false, mode).1
+        };
+        if style == TabBarStyle::Capsule {
+            item_widths = item_widths
+                .iter()
+                .map(|w| w + CAPSULE_EXTRA_WIDTH)
+                .collect();
+        }
+        let (rects, bar_w, bar_h) = if vertical {
+            let w = item_widths.iter().copied().fold(0.0f64, f64::max)
+                + NAV_CONTENT_LEADING
+                + NAV_CONTENT_TRAILING;
+            let rects = navigation_item_rects(item_widths.len(), w);
+            let total = rects.last().map(|r| f64::from(r.bottom())).unwrap_or(0.0);
+            (rects, w, total)
+        } else {
+            let rects = layout_tab_rects(&item_widths)
+                .into_iter()
+                .map(|(x, w)| IndicatorRect::new(x as f32, 0.0, w as f32, horizontal_bar_h as f32))
+                .collect::<Vec<_>>();
+            let end = rects.last().map(|r| f64::from(r.right())).unwrap_or(0.0);
+            (rects, end, horizontal_bar_h)
+        };
+        let count = rects.len();
+
+        // ---- 选中变化 → 推进指示器动画代次（渲染期写状态：同 scroll_offset 先例）。
+        let selected = {
+            let s = state.read(cx);
+            s.current()
+        };
+        let needs_advance = {
+            let s = state.read(cx);
+            s.fluent_anim_to != selected
+        };
+        let (anim_from_idx, anim_gen) = if needs_advance {
+            let (from, anim_gen) = {
+                let s = state.read(cx);
+                (s.fluent_anim_to, s.fluent_generation.wrapping_add(1))
+            };
+            let to = selected;
+            state.update(cx, |s, _| {
+                s.fluent_anim_from = from;
+                s.fluent_anim_to = to;
+                s.fluent_generation = anim_gen;
+            });
+            (from, anim_gen)
+        } else {
+            let s = state.read(cx);
+            (s.fluent_anim_from, s.fluent_generation)
+        };
+        let (hovered, pressed, tab_data) = {
+            let s = state.read(cx);
+            (
+                s.hovered,
+                s.fluent_pressed,
+                s.tabs
+                    .iter()
+                    .map(|t| (t.label.clone(), t.icon.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let animated = !reduce && anim_from_idx.is_some();
+        let ind_id = child_id(&id, SharedString::from(format!("ind-{anim_gen}")));
+
+        let mut paint: Vec<gpui_kit::AnyElement> = Vec::new();
+
+        // ---- ① 每标签静态底（Pill 面板 / Segmented 悬停按下 / WinUI3 悬停
+        // 按下 / Navigation 条目填充）。Capsule 的 canvas 形状与指示条在后面。
+        for i in 0..count {
+            let item = rects[i];
+            let first = i == 0;
+            let last = i + 1 == count;
+            let is_sel = selected == Some(i);
+            let is_hover = hovered == Some(i);
+            let is_pressed = pressed == Some(i);
+            let hit = (f64::from(item.x), f64::from(item.width));
+            let fill_rect = |x: f64, y: f64, w: f64, h: f64| {
+                div()
+                    .absolute()
+                    .left(px(x as f32))
+                    .top(px(y as f32))
+                    .w(px(w as f32))
+                    .h(px(h as f32))
+            };
+            match style {
+                TabBarStyle::Pill => {
+                    let (x, y, w, h) = pill_tab_rect(hit, first, last);
+                    let fill = if is_sel {
+                        c.selected_bg
+                    } else if is_hover {
+                        c.hover_bg
+                    } else {
+                        p.window().to_hsla()
+                    };
+                    paint.push(
+                        fill_rect(x, y, w, h)
+                            .rounded(px(PILL_RADIUS as f32))
+                            .border_1()
+                            .border_color(c.stroke)
+                            .bg(fill)
+                            .into_any_element(),
+                    );
+                }
+                TabBarStyle::SegmentedSlide | TabBarStyle::SegmentedFade => {
+                    if !is_sel && (is_hover || is_pressed) {
+                        let (x, y, w, h) = segmented_tab_rect(hit, first, last);
+                        paint.push(
+                            fill_rect(x, y, w, h)
+                                .rounded(px(SEGMENTED_RADIUS as f32))
+                                .bg(if is_pressed {
+                                    c.subtle_pressed
+                                } else {
+                                    c.subtle_hover
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                }
+                TabBarStyle::SegmentedWinUI3 => {
+                    if !is_sel && (is_hover || is_pressed) {
+                        paint.push(
+                            fill_rect(
+                                f64::from(item.x) + WINUI3_HOVER_INSET,
+                                WINUI3_HOVER_INSET,
+                                f64::from(item.width) - 2.0 * WINUI3_HOVER_INSET,
+                                f64::from(item.height) - 2.0 * WINUI3_HOVER_INSET,
+                            )
+                            .rounded(px(SEGMENTED_RADIUS as f32))
+                            .bg(if is_pressed {
+                                c.subtle_pressed
+                            } else {
+                                c.subtle_hover
+                            })
+                            .into_any_element(),
+                        );
+                    }
+                }
+                TabBarStyle::Navigation => {
+                    if is_sel {
+                        paint.push(
+                            fill_rect(
+                                f64::from(item.x),
+                                f64::from(item.y),
+                                f64::from(item.width),
+                                f64::from(item.height),
+                            )
+                            .rounded(px(SEGMENTED_RADIUS as f32))
+                            .bg(c.selected_bg)
+                            .into_any_element(),
+                        );
+                    } else if is_hover {
+                        paint.push(
+                            fill_rect(
+                                f64::from(item.x),
+                                f64::from(item.y),
+                                f64::from(item.width),
+                                f64::from(item.height),
+                            )
+                            .rounded(px(SEGMENTED_RADIUS as f32))
+                            .bg(c.hover_bg)
+                            .into_any_element(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+
+            // Capsule：选中盖形 / hover 顶圆角块（canvas 路径；外扩 14 不能被
+            // 标签矩形裁切，故画在条级底层）。
+            if style == TabBarStyle::Capsule && (is_sel || is_hover) {
+                let w = f64::from(item.width);
+                let h = f64::from(item.height);
+                let flare = CAPSULE_BOTTOM_FLARE;
+                let points = if is_sel {
+                    capsule_selected_points(w, h)
+                } else {
+                    capsule_hover_points(w, h)
+                };
+                let color = if is_sel { c.selected_bg } else { c.hover_bg };
+                let segs = rounded_polyline(&points, CAPSULE_RADIUS);
+                paint.push(
+                    div()
+                        .absolute()
+                        .left(px((f64::from(item.x) - flare) as f32))
+                        .top(px(item.y))
+                        .w(px((w + 2.0 * flare) as f32))
+                        .h(px(h as f32))
+                        .child(
+                            gpui_kit::canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| {
+                                    let (ox, oy) = (bounds.origin.x, bounds.origin.y);
+                                    let mut path = gpui_kit::PathBuilder::fill();
+                                    for seg in &segs {
+                                        match *seg {
+                                            PathSeg::MoveTo(x, y) => path.move_to(gpui_kit::point(
+                                                ox + px(x as f32),
+                                                oy + px(y as f32),
+                                            )),
+                                            PathSeg::LineTo(x, y) => path.line_to(gpui_kit::point(
+                                                ox + px(x as f32),
+                                                oy + px(y as f32),
+                                            )),
+                                            PathSeg::CubicTo { to, c1, c2 } => path
+                                                .cubic_bezier_to(
+                                                    gpui_kit::point(
+                                                        ox + px(to.0 as f32),
+                                                        oy + px(to.1 as f32),
+                                                    ),
+                                                    gpui_kit::point(
+                                                        ox + px(c1.0 as f32),
+                                                        oy + px(c1.1 as f32),
+                                                    ),
+                                                    gpui_kit::point(
+                                                        ox + px(c2.0 as f32),
+                                                        oy + px(c2.1 as f32),
+                                                    ),
+                                                ),
+                                        }
+                                    }
+                                    path.close();
+                                    if let Ok(path) = path.build() {
+                                        window.paint_path(path, color);
+                                    }
+                                },
+                            )
+                            .w(px((w + 2.0 * flare) as f32))
+                            .h(px(h as f32)),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+
+        // ---- ② 指示条（Pivot×3 / Segmented×3 / Navigation；几何与时长见
+        // 模块文档）。Segmented_Fade 为双填充交叉淡化，单独处理。
+        let rect_of = |i: usize| rects[i];
+        match style {
+            TabBarStyle::PivotGrow => {
+                if let Some(i) = selected {
+                    let target = pivot_indicator_target(rect_of(i), PIVOT_INDICATOR_MARGIN);
+                    let frame = move |t: f32| pivot_grow_rect(target, t);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        PIVOT_GROW_MS,
+                        accent,
+                        1.5,
+                    );
+                }
+            }
+            TabBarStyle::PivotSlide => {
+                if let Some(i) = selected {
+                    let to = pivot_indicator_target(rect_of(i), PIVOT_INDICATOR_MARGIN);
+                    let from = anim_from_idx
+                        .filter(|&f| f < count)
+                        .map(|f| pivot_indicator_target(rect_of(f), PIVOT_INDICATOR_MARGIN))
+                        .unwrap_or(to);
+                    let frame = move |t: f32| pivot_slide_rect(from, to, t);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        PIVOT_SLIDE_MS,
+                        accent,
+                        1.5,
+                    );
+                }
+            }
+            TabBarStyle::PivotStretch => {
+                if let Some(i) = selected {
+                    let to = pivot_indicator_target(rect_of(i), PIVOT_STRETCH_INDICATOR_MARGIN);
+                    let from = anim_from_idx
+                        .filter(|&f| f < count)
+                        .map(|f| pivot_indicator_target(rect_of(f), PIVOT_STRETCH_INDICATOR_MARGIN))
+                        .unwrap_or(to);
+                    let frame = move |t: f32| pivot_stretch_rect(from, to, t);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        PIVOT_STRETCH_MS,
+                        accent,
+                        1.5,
+                    );
+                }
+            }
+            TabBarStyle::SegmentedSlide => {
+                if let Some(i) = selected {
+                    let to = segmented_tab_rect(
+                        (f64::from(rects[i].x), f64::from(rects[i].width)),
+                        i == 0,
+                        i + 1 == count,
+                    );
+                    let to = IndicatorRect::new(to.0 as f32, to.1 as f32, to.2 as f32, to.3 as f32);
+                    let from = anim_from_idx
+                        .filter(|&f| f < count)
+                        .map(|f| {
+                            let r = segmented_tab_rect(
+                                (f64::from(rects[f].x), f64::from(rects[f].width)),
+                                f == 0,
+                                f + 1 == count,
+                            );
+                            IndicatorRect::new(r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32)
+                        })
+                        .unwrap_or(to);
+                    let frame = move |t: f32| crate::motion::lerp_rect(from, to, t);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        SEGMENTED_SLIDE_MS,
+                        c.selected_bg,
+                        SEGMENTED_RADIUS as f32,
+                    );
+                }
+            }
+            TabBarStyle::SegmentedFade => {
+                if let Some(i) = selected {
+                    let to = segmented_tab_rect(
+                        (f64::from(rects[i].x), f64::from(rects[i].width)),
+                        i == 0,
+                        i + 1 == count,
+                    );
+                    let fade_rect = |idx: usize| -> (f64, f64, f64, f64) {
+                        segmented_tab_rect(
+                            (f64::from(rects[idx].x), f64::from(rects[idx].width)),
+                            idx == 0,
+                            idx + 1 == count,
+                        )
+                    };
+                    let body = |r: (f64, f64, f64, f64)| {
+                        div()
+                            .absolute()
+                            .left(px(r.0 as f32))
+                            .top(px(r.1 as f32))
+                            .w(px(r.2 as f32))
+                            .h(px(r.3 as f32))
+                            .child(
+                                div()
+                                    .size_full()
+                                    .rounded(px(SEGMENTED_RADIUS as f32))
+                                    .bg(c.selected_bg),
+                            )
+                    };
+                    if animated {
+                        if let Some(f) = anim_from_idx.filter(|&f| f < count) {
+                            // 旧选中填充淡出（透明度 1 → 0）。
+                            paint.push(
+                                body(fade_rect(f))
+                                    .with_animation(
+                                        child_id(
+                                            &id,
+                                            SharedString::from(format!("fade-out-{anim_gen}")),
+                                        ),
+                                        Animation::new(Duration::from_millis(SEGMENTED_FADE_MS)),
+                                        |el, t| el.opacity(1.0 - t.clamp(0.0, 1.0)),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+                        // 新选中填充淡入（透明度 0 → 1）。
+                        paint.push(
+                            body(to)
+                                .with_animation(
+                                    child_id(
+                                        &id,
+                                        SharedString::from(format!("fade-in-{anim_gen}")),
+                                    ),
+                                    Animation::new(Duration::from_millis(SEGMENTED_FADE_MS)),
+                                    |el, t| el.opacity(t.clamp(0.0, 1.0)),
+                                )
+                                .into_any_element(),
+                        );
+                    } else {
+                        paint.push(body(to).into_any_element());
+                    }
+                }
+            }
+            TabBarStyle::SegmentedWinUI3 => {
+                if let Some(i) = selected {
+                    // 选中卡片：fillControlDefault + 1px frameColorLight（静态）。
+                    paint.push(
+                        div()
+                            .absolute()
+                            .left(px(rects[i].x))
+                            .top(px(rects[i].y))
+                            .w(px(rects[i].width))
+                            .h(px(rects[i].height))
+                            .rounded(px(SEGMENTED_RADIUS as f32))
+                            .border_1()
+                            .border_color(c.stroke)
+                            .bg(c.fill_default)
+                            .into_any_element(),
+                    );
+                    // 底部指示条：16×2×t（按下压扁半宽），120ms。
+                    let item = rects[i];
+                    let squish = if pressed == selected { 0.5 } else { 0.0 };
+                    let frame = move |t: f32| winui3_indicator_rect(item, t, squish);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        WINUI3_SELECT_MS,
+                        accent,
+                        1.0,
+                    );
+                }
+            }
+            TabBarStyle::Navigation => {
+                if let Some(i) = selected {
+                    let item = rects[i];
+                    let frame = move |t: f32| navigation_indicator_rect(item, t);
+                    push_indicator(
+                        &mut paint,
+                        ind_id,
+                        animated,
+                        frame,
+                        NAV_INDICATOR_MS,
+                        accent,
+                        (NAV_INDICATOR_WIDTH / 2.0) as f32,
+                    );
+                }
+            }
+            _ => {}
+        }
+
+        // ---- ③ 标签层：文字 + 交互（点击选中；Fluent 档无关闭/添加/拖拽）。
+        let mut tabs: Vec<gpui_kit::AnyElement> = Vec::new();
+        for i in 0..tab_data.len() {
+            let item = rects[i];
+            let is_sel = selected == Some(i);
+            let is_hover = hovered == Some(i);
+            let (label, icon) = tab_data[i].clone();
+            let text_color = if is_sel || is_hover {
+                c.ink_primary
+            } else {
+                c.ink_secondary
+            };
+            let tab_state = state.clone();
+            let tab_state_down = state.clone();
+            let on_change = self.on_change.clone();
+            let on_context_menu = self.on_context_menu.clone();
+            let tab_a11y_id = a11y::id("tab", &format!("{}-ftab-{i}", id));
+
+            let mut el = div()
+                .id(child_id(&id, SharedString::from(format!("tab-{i}"))))
+                .a11y_role(a11y::Role::Tab)
+                .a11y_id(tab_a11y_id)
+                .a11y_label(label.clone())
+                .a11y_selected(is_sel)
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(tab_data.len())
+                .absolute()
+                .left(px(item.x))
+                .top(px(item.y))
+                .w(px(item.width))
+                .h(px(item.height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(TAB_FONT_SIZE as f32))
+                .text_color(text_color)
+                .when(vertical, |d| {
+                    d.justify_start()
+                        .pl(px(NAV_CONTENT_LEADING as f32))
+                        .pr(px(NAV_CONTENT_TRAILING as f32))
+                })
+                .on_hover(move |hovered_now: &bool, _, cx| {
+                    tab_state.update(cx, |s, cx| {
+                        let next = if *hovered_now { Some(i) } else { None };
+                        let changed = match (s.hovered, next) {
+                            (Some(a), Some(b)) => a != b,
+                            (None, None) => false,
+                            _ => true,
+                        };
+                        if changed {
+                            s.hovered = next;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    let changed = tab_state_down.update(cx, |s, cx| {
+                        let changed = s.select(i);
+                        s.fluent_pressed = Some(i);
+                        s.hovered = Some(i);
+                        cx.notify();
+                        changed
+                    });
+                    if changed {
+                        if let Some(cb) = on_change.as_ref() {
+                            cb(&i, window, cx);
+                        }
+                    }
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if let Some(cb) = on_context_menu.as_ref() {
+                            cb(&i, &event.position, window, cx);
+                        }
+                    },
+                );
+
+            // 内容：图标 + 文本（WinUI3 间距 6；纵向导航左对齐）。
+            el = el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .children(icon.map(|ic| ic.size(px(TAB_ICON_SIZE as f32))))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(label),
+                    ),
+            );
+            tabs.push(el.into_any_element());
+        }
+
+        // ---- 按下态收尾：左键释放（含条外）清 pressed。
+        let state_up = state.clone();
+        let state_up_out = state.clone();
+
+        div()
+            .id(id.clone())
+            .a11y_role(a11y::Role::TabList)
+            .a11y_id(a11y::id("tab_bar", &format!("fluent-{}", id.to_string())))
+            .a11y_label(a11y::label(a11y::KEY_TAB_BAR))
+            .relative()
+            .w(px(bar_w as f32))
+            .h(px(bar_h as f32))
+            .text_size(px(TAB_FONT_SIZE as f32))
+            .font_family(family)
+            .children(paint)
+            .children(tabs)
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                state_up.update(cx, |s, cx| {
+                    if s.fluent_pressed.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                state_up_out.update(cx, |s, cx| {
+                    if s.fluent_pressed.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            })
+            .into_any_element()
     }
 }
 
@@ -1646,8 +2835,14 @@ mod tests {
         assert_eq!(tab_width_for(SizeMode::Normal, 50.0, false, false), 100.0);
         assert_eq!(tab_width_for(SizeMode::Compact, 50.0, false, false), 96.0);
         // 绘制矩形：左右内缩 6、顶部 2+1、高 = 命中高 −2（34 / 26）。
-        assert_eq!(tab_paint_rect_for(SizeMode::Normal, (0.0, 100.0)), (6.0, 3.0, 88.0, 34.0));
-        assert_eq!(tab_paint_rect_for(SizeMode::Compact, (0.0, 96.0)), (6.0, 3.0, 84.0, 26.0));
+        assert_eq!(
+            tab_paint_rect_for(SizeMode::Normal, (0.0, 100.0)),
+            (6.0, 3.0, 88.0, 34.0)
+        );
+        assert_eq!(
+            tab_paint_rect_for(SizeMode::Compact, (0.0, 96.0)),
+            (6.0, 3.0, 84.0, 26.0)
+        );
         // 条高 40 / 32、命中高 36 / 28。
         assert_eq!(crate::sizemode::tab_bar_height(SizeMode::Normal), 40.0);
         assert_eq!(crate::sizemode::tab_bar_height(SizeMode::Compact), 32.0);
@@ -1798,5 +2993,265 @@ mod tests {
         assert_eq!(s.selected, 1);
         s.insert_tab(0, TabItem::new("d"));
         assert_eq!(s.selected, 2);
+    }
+
+    // -----------------------------------------------------------------------
+    // T3：Fluent 九样式真值锚点
+    // -----------------------------------------------------------------------
+
+    fn rect(x: f64, w: f64, h: f64) -> IndicatorRect {
+        IndicatorRect::new(x as f32, 0.0, w as f32, h as f32)
+    }
+
+    #[test]
+    fn fluent_bar_heights_match_ct_tabbartab() {
+        // 基础 32；Pivot = max(32, 6+24+5+3+4) = 42；Segmented_Slide/Fade = 42。
+        assert_eq!(fluent_bar_height(TabBarStyle::Pill), 32.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::Capsule), 32.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::SegmentedWinUI3), 32.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::Navigation), 32.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::PivotGrow), 42.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::PivotSlide), 42.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::PivotStretch), 42.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::SegmentedSlide), 42.0);
+        assert_eq!(fluent_bar_height(TabBarStyle::SegmentedFade), 42.0);
+    }
+
+    #[test]
+    fn pill_and_segmented_tab_rect_truth() {
+        // Pill：上下 2（高 28）；左右首/末 1、中间 2。
+        assert_eq!(
+            pill_tab_rect((0.0, 100.0), true, true),
+            (1.0, 2.0, 98.0, 28.0)
+        );
+        assert_eq!(
+            pill_tab_rect((100.0, 100.0), false, false),
+            (102.0, 2.0, 96.0, 28.0)
+        );
+        assert_eq!(
+            pill_tab_rect((0.0, 100.0), true, false),
+            (1.0, 2.0, 97.0, 28.0)
+        );
+        assert_eq!(
+            pill_tab_rect((0.0, 100.0), false, true),
+            (2.0, 2.0, 97.0, 28.0)
+        );
+        // Segmented：上下 4（高 34）；左右首/末 4、中间 2。
+        assert_eq!(
+            segmented_tab_rect((0.0, 100.0), true, true),
+            (4.0, 4.0, 92.0, 34.0)
+        );
+        assert_eq!(
+            segmented_tab_rect((100.0, 100.0), false, false),
+            (102.0, 4.0, 96.0, 34.0)
+        );
+        assert_eq!(
+            segmented_tab_rect((0.0, 100.0), true, false),
+            (4.0, 4.0, 94.0, 34.0)
+        );
+    }
+
+    #[test]
+    fn pivot_indicator_target_truth() {
+        // 定长 min(24, 宽−2×内缩) 居中，贴底缘（高 3）。
+        let t = pivot_indicator_target(rect(0.0, 100.0, 42.0), PIVOT_INDICATOR_MARGIN);
+        assert_eq!((t.x, t.y, t.width, t.height), (38.0, 39.0, 24.0, 3.0));
+        // 窄标签：目标宽被内缩钳住（Stretch 内缩 20）。
+        let s = pivot_indicator_target(rect(0.0, 50.0, 42.0), PIVOT_STRETCH_INDICATOR_MARGIN);
+        assert_eq!((s.x, s.width), (20.0, 10.0));
+    }
+
+    #[test]
+    fn pivot_grow_centered_expansion() {
+        let target = rect(38.0, 24.0, 42.0);
+        let target = IndicatorRect::new(target.x, 39.0, target.width, 3.0);
+        let mid = pivot_grow_rect(target, 0.5);
+        assert_eq!((mid.x, mid.width), (44.0, 12.0));
+        assert!(pivot_grow_rect(target, 0.0).is_empty());
+        let end = pivot_grow_rect(target, 1.0);
+        assert_eq!(end, target);
+        // 越界钳制。
+        assert_eq!(pivot_grow_rect(target, 2.0), target);
+    }
+
+    #[test]
+    fn pivot_slide_fixed_width_center_lerp() {
+        let from = IndicatorRect::new(0.0, 39.0, 24.0, 3.0);
+        let to = IndicatorRect::new(100.0, 39.0, 30.0, 3.0);
+        // 定宽 = min(fromW,toW) = 24；t=0/1 两端。
+        let s0 = pivot_slide_rect(from, to, 0.0);
+        assert_eq!((s0.x, s0.width), (0.0, 24.0));
+        let s1 = pivot_slide_rect(from, to, 1.0);
+        assert_eq!((s1.x, s1.width), (103.0, 24.0));
+        // easeOutCubic 前快后慢：t=0.5 中心已过半。
+        let sm = pivot_slide_rect(from, to, 0.5);
+        assert!(sm.x > 51.5 && sm.x < 103.0);
+    }
+
+    #[test]
+    fn easing_helpers_anchors() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        assert_eq!(ease_out_cubic(0.5), 0.875);
+        assert_eq!(smooth_step(0.0), 0.0);
+        assert_eq!(smooth_step(0.5), 0.5);
+        assert_eq!(smooth_step(1.0), 1.0);
+        assert!(ease_out_back(0.0).abs() < 1e-5);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-5);
+        // 过冲：中段 > 1（easeOutBack 微弹）。
+        assert!(ease_out_back(0.7) > 1.0);
+        // 相位延迟。
+        assert_eq!(fluent_delayed_progress(0.3, 0.34), 0.0);
+        assert!((fluent_delayed_progress(0.67, 0.34) - 0.5).abs() < 1e-5);
+        assert_eq!(fluent_delayed_progress(1.0, 0.34), 1.0);
+        assert_eq!(fluent_release_progress(0.3, 0.34), 0.0);
+        assert!(fluent_release_progress(1.0, 0.34) > 0.0);
+        assert_eq!(fluent_settle_progress(0.0, 0.04), 0.0);
+    }
+
+    #[test]
+    fn pivot_stretch_phases() {
+        let from = IndicatorRect::new(0.0, 39.0, 24.0, 3.0);
+        let to = IndicatorRect::new(100.0, 39.0, 24.0, 3.0);
+        // p=0：原位；p=1：精确落位。
+        assert_eq!(pivot_stretch_rect(from, to, 0.0), from);
+        assert_eq!(pivot_stretch_rect(from, to, 1.0), to);
+        // 拉伸相位（p<0.66，向右移动）：左缘钉在起点，右缘朝起点 tab 外缘
+        // （start_right + margin 20 → 44）拉伸。
+        let mid = pivot_stretch_rect(from, to, 0.33);
+        assert_eq!(mid.x, 0.0);
+        assert!(mid.right() > from.right() && mid.right() <= 44.0);
+        // p→0.66⁻：拉伸相位收尾，右缘满幅到起点 tab 外缘（p=0.66 恰好
+        // 切入 settle 分支，与 Qt `p < 0.66` 边界语义一致）。
+        let full = pivot_stretch_rect(from, to, 0.65);
+        assert!((full.right() - 44.0).abs() < 0.02);
+        // settle 相位（上游语义：拉伸条消失，在目标端以 retract 幅度回缩落位；
+        // 右缘已到 endRight 并带 micro-bounce 过冲）。
+        let settle = pivot_stretch_rect(from, to, 0.9);
+        assert!(settle.x > 7.0 && settle.x < 100.0);
+        assert!(settle.right() >= 123.9 && settle.right() <= 125.0);
+        // 同位移动（< 0.5px）走 smoothStep 直插分支。
+        let near = IndicatorRect::new(0.3, 39.0, 24.0, 3.0);
+        let same = pivot_stretch_rect(from, near, 0.5);
+        assert!(same.x > from.x && same.x < near.x);
+    }
+
+    #[test]
+    fn winui3_and_navigation_indicator_truth() {
+        let item = IndicatorRect::new(10.0, 0.0, 100.0, 32.0);
+        // WinUI3：宽 16×t，居中；顶 = 底 − 3.5；按下压扁半宽。
+        let half = winui3_indicator_rect(item, 0.5, 0.0);
+        assert_eq!(
+            (half.x, half.y, half.width, half.height),
+            (56.0, 28.5, 8.0, 2.0)
+        );
+        let squished = winui3_indicator_rect(item, 1.0, 1.0);
+        assert_eq!(squished.width, 8.0);
+        let full = winui3_indicator_rect(item, 1.0, 0.0);
+        assert_eq!((full.x, full.width), (52.0, 16.0));
+        // Navigation：宽 3、上下内缩 8（h−16），从中心竖向生长。
+        let nav = navigation_indicator_rect(IndicatorRect::new(0.0, 2.0, 120.0, 28.0), 0.5);
+        assert_eq!((nav.x, nav.width), (0.0, 3.0));
+        assert_eq!(nav.height, 6.0);
+        assert_eq!(nav.y, 13.0); // 2 + 8 + (12 − 6)/2
+        let nav_full = navigation_indicator_rect(IndicatorRect::new(0.0, 2.0, 120.0, 28.0), 1.0);
+        assert_eq!((nav_full.y, nav_full.height), (10.0, 12.0));
+    }
+
+    #[test]
+    fn navigation_item_rects_truth() {
+        let items = navigation_item_rects(3, 140.0);
+        // 首：0..30（顶 0 / 底让 2）；中：34..62（上下各让 2）；
+        // 末：66..96（顶让 2 / 底 0）。
+        assert_eq!((items[0].y, items[0].height), (0.0, 30.0));
+        assert_eq!((items[1].y, items[1].height), (34.0, 28.0));
+        assert_eq!((items[2].y, items[2].height), (66.0, 30.0));
+        assert_eq!(f64::from(items[2].bottom()), 96.0); // 3 × 32
+        assert!(items.iter().all(|r| r.width == 140.0));
+        let empty = navigation_item_rects(0, 100.0);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn rounded_polyline_corners_and_clamps() {
+        // 共线直通：只有 MoveTo + LineTo。
+        let straight = rounded_polyline(&[(0.0, 0.0), (10.0, 0.0), (20.0, 0.0)], 7.0);
+        assert_eq!(straight.len(), 3);
+        assert!(
+            straight
+                .iter()
+                .all(|s| !matches!(s, PathSeg::CubicTo { .. }))
+        );
+        // L 角：直线到圆角起点，再一条 CubicTo 到圆角终点，尾点直连。
+        let l = rounded_polyline(&[(0.0, 30.0), (0.0, 0.0), (30.0, 0.0)], 7.0);
+        assert_eq!(l.len(), 4); // MoveTo, LineTo(0,23), CubicTo(→7,0), LineTo(30,0)
+        assert_eq!(l[1], PathSeg::LineTo(0.0, 7.0));
+        match l[2] {
+            PathSeg::CubicTo { to, .. } => assert_eq!(to, (7.0, 0.0)),
+            _ => panic!("应有圆角贝塞尔"),
+        }
+        // 半径钳到相邻段长一半：短段 4 → r = 2。
+        let tight = rounded_polyline(&[(0.0, 10.0), (0.0, 0.0), (4.0, 0.0)], 7.0);
+        match tight[2] {
+            PathSeg::CubicTo { to, .. } => assert_eq!(to, (2.0, 0.0)),
+            _ => panic!("应有圆角贝塞尔"),
+        }
+        // 少于 2 点：空。
+        assert!(rounded_polyline(&[(0.0, 0.0)], 7.0).is_empty());
+    }
+
+    #[test]
+    fn capsule_shape_points_truth() {
+        // 选中盖形：底缘两端外扩 14。
+        let pts = capsule_selected_points(100.0, 32.0);
+        assert_eq!(pts.len(), 6);
+        assert_eq!(pts[0], (-14.0, 32.0));
+        assert_eq!(pts[5], (114.0, 32.0));
+        assert_eq!(pts[2], (0.0, 0.0));
+        // 悬停：矩形四角、无外扩。
+        let hover = capsule_hover_points(100.0, 32.0);
+        assert_eq!(
+            hover,
+            vec![(0.0, 32.0), (0.0, 0.0), (100.0, 0.0), (100.0, 32.0)]
+        );
+    }
+
+    #[test]
+    fn fluent_tab_colors_light_dark_anchors() {
+        let light = fluent_tab_colors(false);
+        let dark = fluent_tab_colors(true);
+        // 选中底：浅 #CECECE / 深 #525254（不透明）。
+        assert!((light.selected_bg.a - 1.0).abs() < 1e-6);
+        assert!((dark.selected_bg.a - 1.0).abs() < 1e-6);
+        // 悬停底：浅黑 7.06% / 深白 12%。
+        assert!((light.hover_bg.a - 18.0 / 255.0).abs() < 0.01);
+        assert!((dark.hover_bg.a - 12.0 / 100.0).abs() < 0.01);
+        // 描边：浅黑 0x0F / 深白 0x12。
+        assert!((light.stroke.a - 15.0 / 255.0).abs() < 0.01);
+        assert!((dark.stroke.a - 18.0 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn tabbar_style_classification() {
+        assert!(TabBarStyle::Pill.is_segmented() == false);
+        for s in [
+            TabBarStyle::SegmentedSlide,
+            TabBarStyle::SegmentedFade,
+            TabBarStyle::SegmentedWinUI3,
+        ] {
+            assert!(s.is_segmented());
+            assert!(!s.is_pivot());
+        }
+        for s in [
+            TabBarStyle::PivotGrow,
+            TabBarStyle::PivotSlide,
+            TabBarStyle::PivotStretch,
+        ] {
+            assert!(s.is_pivot());
+            assert!(!s.is_segmented());
+        }
+        assert_eq!(TabBarStyle::ALL.len(), 9);
+        // 默认档 = Dtk（不影响标题栏既有用法）。
+        assert_eq!(TabBarStyle::default(), TabBarStyle::Dtk);
     }
 }

@@ -26,6 +26,17 @@
 //! - 横向分支照 6.7.52 源码（贴底 2px、厚度=高/2）；本机 Qt6 插件 6.7.47 的
 //!   横向实现误用竖直线程（右半宽贴右），无 golden 对照，按源码修正并记
 //!   regression-known-issues。
+//!
+//! T9/A9 相位过渡（Fluent `CC_ScrollBar` ≈L2254 真值）：hover/离出的相位切换
+//! 不是跳变，而是 hover progress（QNumberStyleAnimation **167ms**，currentValue
+//! 线性覆写 → 线性 t；styleObject 存 `_q_stylestate` 判沿）驱动的插值——上游
+//! thumb 宽 `2.5 + (strip/2 − 2.5)×p`、圆角 `1.25 + (4−1.25)×p`、轨道/描边
+//! α×p 全随 p 连续。本 crate 沿 T8 先例把时长照抄落 with_spring 重定向
+//! （`.to(target)` 换目标即从当前值续播 = 可中断，比上游「重启动画从端点起」
+//! 更贴近 motion 契约）；几何/α 仍按 chameleon 真值（6↔8px、α0.5↔0.7 等），
+//! p∈[0,1] 只做 normal↔hover 两态插值，pressed（拖拽）保持离散真值不动
+//! （上游按下也无独立过渡）。「延迟淡出」（450ms 保持 + 1500ms 渐隐）为
+//! DTK 真值，T44 已落，与相位插值正交（opacity wipe × 厚度/α 插值）。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -33,7 +44,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    canvas, div, hsla, px, App, ElementId, Entity, Hsla, IntoElement, RenderOnce, Window,
+    canvas, div, hsla, px, AnimationExt as _, App, ElementId, Entity, Hsla, IntoElement,
+    RenderOnce, SpringAnimation, Window,
 };
 
 use theme::ActiveDtkTheme;
@@ -41,6 +53,7 @@ use theme::ActiveDtkTheme;
 use crate::a11y::{self, A11yExt as _};
 use crate::buttons::child_id;
 use crate::dialogs::rounded_rect_into;
+use crate::motion::spring_fast;
 
 // ---------------------------------------------------------------------------
 // 真值常量
@@ -62,6 +75,9 @@ pub const SCROLLBAR_FADE_DURATION_MS: u64 = 1500;
 pub const SCROLLBAR_FADE_TOTAL_MS: u64 = SCROLLBAR_FADE_PAUSE_MS + SCROLLBAR_FADE_DURATION_MS;
 /// 渐隐刷新步进（DScrollbarStyleAnimation 由 QPropertyAnimation 驱动，约 60fps）。
 pub const SCROLLBAR_FADE_TICK_MS: u64 = 16;
+/// hover 相位过渡时长（Fluent `CC_ScrollBar` QNumberStyleAnimation 167ms；
+/// currentValue 线性覆写 → 线性 t。落地为 spring 物理收敛，motion 契约近似）。
+pub const SCROLLBAR_HOVER_TRANSITION_MS: u64 = 167;
 
 /// 滚动条视觉状态（QStyleOptionSlider 的 normal / State_MouseOver / State_Sunken）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -88,6 +104,15 @@ pub fn scrollbar_fill(dark: bool, phase: ScrollBarPhase) -> Hsla {
     hsla(0.0, 0.0, if dark { 1.0 } else { 0.0 }, a)
 }
 
+/// hover 进度 [0,1] 插值的填充色：normal↔hover 的 α 线性插值
+/// （上游同型 `setAlphaF(α × progress)` 的两态版；色相/明度不动）。
+pub fn scrollbar_fill_progress(dark: bool, progress: f32) -> Hsla {
+    let n = scrollbar_fill(dark, ScrollBarPhase::Normal);
+    let h = scrollbar_fill(dark, ScrollBarPhase::Hover);
+    let p = f32::clamp(progress, 0.0, 1.0);
+    hsla(0.0, 0.0, n.l, n.a + (h.a - n.a) * p)
+}
+
 /// 内描边色（浅黑/深白 α0.1）。
 pub fn scrollbar_inside_border(dark: bool) -> Hsla {
     hsla(0.0, 0.0, if dark { 1.0 } else { 0.0 }, 0.1)
@@ -105,6 +130,16 @@ pub fn handle_thickness(strip: f64, phase: ScrollBarPhase) -> f64 {
         ScrollBarPhase::Normal => (half - SCROLLBAR_HANDLE_MARGIN).max(1.0),
         _ => half,
     }
+}
+
+/// hover 进度 [0,1] 插值的手柄厚度：`normal + (hover − normal) × p`。
+///
+/// Fluent thumb 宽插值 `2.5 + (strip/2 − 2.5)×p` 的 chameleon 口径换算
+/// （端点 6/8，线性 t；圆角恒 = 厚/2 药丸）。
+pub fn handle_thickness_progress(strip: f64, progress: f32) -> f64 {
+    let normal = handle_thickness(strip, ScrollBarPhase::Normal);
+    let hover = handle_thickness(strip, ScrollBarPhase::Hover);
+    normal + (hover - normal) * f64::from(progress.clamp(0.0, 1.0))
 }
 
 /// 手柄在条带 cross 轴的起点（贴右/贴底，留 2px）。
@@ -189,6 +224,8 @@ pub struct ScrollBar {
     horizontal: bool,
     /// 强制视觉状态（normal = 6px/α0.5 的静止形态）。
     phase: ScrollBarPhase,
+    /// hover 相位进度 [0,1]（Some 时 normal↔hover 厚度/α 插值；pressed 仍离散）。
+    progress: Option<f32>,
     /// 整体不透明度（transient 渐隐）。
     opacity: f32,
     /// 条带左上角窗口坐标记录（供父级事件换算局部坐标）。
@@ -204,6 +241,7 @@ impl ScrollBar {
             offset,
             horizontal: false,
             phase: ScrollBarPhase::Normal,
+            progress: None,
             opacity: 1.0,
             origin: None,
         }
@@ -221,6 +259,14 @@ impl ScrollBar {
         self
     }
 
+    /// hover 相位进度 [0,1]：Some 时厚度/α 在 normal↔hover 间线性插值
+    /// （T9 相位过渡；`ScrollArea` 传 with_spring 现值，可中断续播）。
+    /// pressed（拖拽）不受 p 影响，保持离散真值。
+    pub fn progress(mut self, progress: f32) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self
@@ -232,12 +278,32 @@ impl ScrollBar {
         self
     }
 
+    /// 有效厚度：progress 有值时插值，否则按离散 phase（pressed 同 hover 厚）。
+    fn effective_thickness(&self) -> f64 {
+        match self.progress {
+            Some(p) => handle_thickness_progress(SCROLLBAR_STRIP_WIDTH, p),
+            None => handle_thickness(SCROLLBAR_STRIP_WIDTH, self.phase),
+        }
+    }
+
+    /// 有效填充色：pressed 保持离散真值；其余 progress 插值优先。
+    fn effective_fill(&self, dark: bool) -> Hsla {
+        if self.phase == ScrollBarPhase::Pressed {
+            scrollbar_fill(dark, ScrollBarPhase::Pressed)
+        } else {
+            match self.progress {
+                Some(p) => scrollbar_fill_progress(dark, p),
+                None => scrollbar_fill(dark, self.phase),
+            }
+        }
+    }
+
     /// 手柄矩形（条带局部坐标）：(x, y, w, h)。
     pub fn handle_rect(&self) -> (f64, f64, f64, f64) {
         let trough = self.viewport;
         let len = handle_length(self.content, self.viewport, trough);
         let start = handle_offset(self.offset, self.content, self.viewport, trough);
-        let thickness = handle_thickness(SCROLLBAR_STRIP_WIDTH, self.phase);
+        let thickness = self.effective_thickness();
         let cross = handle_cross_offset(SCROLLBAR_STRIP_WIDTH, thickness);
         let along = start + SCROLLBAR_HANDLE_SPACING;
         let along_len = (len - SCROLLBAR_HANDLE_SPACING * 2.0).max(0.0);
@@ -259,7 +325,7 @@ impl RenderOnce for ScrollBar {
         };
         let (hx, hy, hw, hh) = self.handle_rect();
         let opacity = self.opacity.clamp(0.0, 1.0);
-        let fill = scrollbar_fill(dark, self.phase);
+        let fill = self.effective_fill(dark);
         let inside = scrollbar_inside_border(dark);
         let outside = scrollbar_outside_border(dark);
         let origin = self.origin.clone();
@@ -536,6 +602,9 @@ impl RenderOnce for ScrollArea {
         } else {
             fade_opacity(st.reveal_elapsed_ms)
         };
+        // hover 相位过渡目标（Fluent CC_ScrollBar：progress 0↔1；拖拽按住=满进度，
+        // 松开仍悬停则落回 hover 稳态——thickness 同 8px，α 由 pressed 真值接管）。
+        let hover_target = if st.bar_hover || st.drag.is_some() { 1.0 } else { 0.0 };
 
         let state_hover = self.state.clone();
         let on_hover = move |hovered: &bool, _window: &mut Window, cx: &mut App| {
@@ -658,6 +727,11 @@ impl RenderOnce for ScrollArea {
             }
         };
 
+        // 相位过渡：hover progress 弹簧（Fluent QNumberStyleAnimation 167ms 线性
+        // 的存值续播等价，T8 先例；.from(target) 首挂即终态，页面载入零伪影）。
+        // 闭包每帧按现值 p 重建 ScrollBar（厚度/α 插值），悬停中途反向可中断。
+        let spring_id = id.clone();
+        let spring_origin = origin.clone();
         let bar = div()
             .id(child_id(&id, "bar"))
             .absolute()
@@ -671,11 +745,20 @@ impl RenderOnce for ScrollArea {
             .on_mouse_move(on_move)
             .on_mouse_up(gpui_kit::MouseButton::Left, on_up)
             .on_mouse_up_out(gpui_kit::MouseButton::Left, on_up_out)
-            .child(
-                ScrollBar::new(child_id(&id, "vbar"), content_h, viewport_h, offset)
-                    .phase(phase)
-                    .opacity(opacity)
-                    .track_origin(origin.clone()),
+            .with_spring(
+                child_id(&spring_id, "hover-spring"),
+                SpringAnimation::new(spring_fast())
+                    .to(hover_target)
+                    .from(hover_target),
+                move |el, p: f32| {
+                    el.child(
+                        ScrollBar::new(child_id(&spring_id, "vbar"), content_h, viewport_h, offset)
+                            .phase(phase)
+                            .progress(p)
+                            .opacity(opacity)
+                            .track_origin(spring_origin.clone()),
+                    )
+                },
             );
 
         div()
@@ -776,5 +859,43 @@ mod tests {
         assert_eq!(pos_ratio(50.0, 100.0, 180.0), 0.0);
         assert_eq!(view_ratio(100.0, 180.0), 1.0);
         assert_eq!(view_ratio(300.0, 180.0), 0.6);
+    }
+
+    #[test]
+    fn hover_progress_interpolates_thickness_and_fill() {
+        // Fluent CC_ScrollBar QNumberStyleAnimation 167ms（线性 t）：端点 =
+        // chameleon 两态真值，中点线性内插，越界钳制（反向续播瞬时越界）。
+        assert_eq!(SCROLLBAR_HOVER_TRANSITION_MS, 167);
+        assert_eq!(handle_thickness_progress(16.0, 0.0), 6.0);
+        assert_eq!(handle_thickness_progress(16.0, 0.5), 7.0);
+        assert_eq!(handle_thickness_progress(16.0, 1.0), 8.0);
+        assert_eq!(handle_thickness_progress(16.0, -0.5), 6.0);
+        assert_eq!(handle_thickness_progress(16.0, 1.5), 8.0);
+        // α 插值：浅 0.5→0.7、深 0.2→0.5（f32 比较用容差）。
+        let mid_l = scrollbar_fill_progress(false, 0.5);
+        assert_eq!(mid_l.l, 0.0);
+        assert!((mid_l.a - 0.6).abs() < 1e-6);
+        let mid_d = scrollbar_fill_progress(true, 0.5);
+        assert_eq!(mid_d.l, 1.0);
+        assert!((mid_d.a - 0.35).abs() < 1e-6);
+        let full_d = scrollbar_fill_progress(true, 1.0);
+        assert!((full_d.a - 0.5).abs() < 1e-6);
+        assert_eq!(scrollbar_fill_progress(false, -1.0).a, scrollbar_fill(false, ScrollBarPhase::Normal).a);
+    }
+
+    #[test]
+    fn scrollbar_progress_overrides_phase_geometry() {
+        // progress 插值驱动 handle_rect：厚 7 → cross = 16-2-7 = 7。
+        let mid = ScrollBar::new("t9", 440.0, 220.0, 0.0).progress(0.5);
+        assert_eq!(mid.handle_rect(), (7.0, 2.0, 7.0, 106.0));
+        // 拖拽（pressed）优先于插值填充：厚度仍 8（progress 满），α 走 pressed 真值。
+        let pressed = ScrollBar::new("t9p", 440.0, 220.0, 0.0)
+            .phase(ScrollBarPhase::Pressed)
+            .progress(1.0);
+        assert_eq!(pressed.handle_rect(), (6.0, 2.0, 8.0, 106.0));
+        assert_eq!(
+            pressed.effective_fill(false).a,
+            scrollbar_fill(false, ScrollBarPhase::Pressed).a
+        );
     }
 }

@@ -36,6 +36,7 @@ use theme::ActiveDtkTheme;
 
 use crate::a11y::{self, A11yExt as _};
 use crate::buttons::child_id;
+use crate::motion::{IndicatorRect, SelectionIndicator};
 
 // ---------------------------------------------------------------------------
 // 真值纯函数（单测锚点）
@@ -165,6 +166,19 @@ pub fn item_background_hover(_base: DtkColor, dark: bool) -> DtkColor {
     } else {
         DtkColor::from_rgba8(0x19, 0x19, 0x19, 31)
     }
+}
+
+/// 选中条矩形（相对行容器：x=0、y=选中下标×行高、宽=列表宽、高=背景带高）。
+/// 越界/无选中返回 `None`（指示器不挂载）。
+pub fn list_selection_rect(selected: Option<usize>, count: usize, width: f64) -> Option<IndicatorRect> {
+    selected.filter(|i| *i < count).map(|i| {
+        IndicatorRect::new(
+            0.0,
+            i as f32 * LIST_ITEM_HEIGHT as f32,
+            width as f32,
+            LIST_BACKGROUND_HEIGHT as f32,
+        )
+    })
 }
 
 /// 回弹位移（deltaSum/16，C++ int 截断；限幅 ±40 防异常滚轮数据）。
@@ -297,12 +311,6 @@ impl RenderOnce for ListView {
                 let row_a11y_id = a11y::id("list_item", &row_id.to_string());
                 let a11y_label = label.clone();
                 let on_select = self.on_select.clone();
-                // 选中态：PE_PanelItemViewItem 绘制 Highlight，恒为全圆角（与背景型/位置无关）。
-                let (tl, tr, br, bl) = if is_sel {
-                    (radius, radius, radius, radius)
-                } else {
-                    (radii.tl, radii.tr, radii.br, radii.bl)
-                };
 
                 div()
                     .id(row_id)
@@ -320,22 +328,6 @@ impl RenderOnce for ListView {
                     .when_some(on_select, |d, cb| {
                         d.on_click(move |_: &ClickEvent, w, cx| cb(&i, w, cx))
                     })
-                    .when(is_sel, |d| {
-                        // 选中：30px 高 Highlight 带（无 hover 变化）
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(0.))
-                                .left(px(0.))
-                                .w_full()
-                                .h(px(LIST_BACKGROUND_HEIGHT as f32))
-                                .rounded_tl(px(tl as f32))
-                                .rounded_tr(px(tr as f32))
-                                .rounded_br(px(br as f32))
-                                .rounded_bl(px(bl as f32))
-                                .bg(highlight.to_hsla()),
-                        )
-                    })
                     .when(!is_sel && has_band, move |d| {
                         // 普通态 ItemBackground + hover 覆盖层。RoundedBackground
                         // （directions=0）的 hover 在 dstyle.cpp L1108 把 rect 顶边内缩
@@ -344,10 +336,10 @@ impl RenderOnce for ListView {
                         // gpui hover 样式里不重排，实测 top/h 无效）。
                         let is_rounded = bg_type == BackgroundType::RoundedBackground;
                         let corners = move |el: gpui_kit::Div| {
-                            el.rounded_tl(px(tl as f32))
-                                .rounded_tr(px(tr as f32))
-                                .rounded_br(px(br as f32))
-                                .rounded_bl(px(bl as f32))
+                            el.rounded_tl(px(radii.tl as f32))
+                                .rounded_tr(px(radii.tr as f32))
+                                .rounded_br(px(radii.br as f32))
+                                .rounded_bl(px(radii.bl as f32))
                         };
                         d.child(corners(
                             div()
@@ -395,7 +387,19 @@ impl RenderOnce for ListView {
             })
             .collect();
 
-        let rows_stack = div().flex().flex_col().w(px(width as f32)).children(rows);
+        // 选中条：容器级绝对定位层（行之下），选中变化时四维 spring 滑动
+        //（SelectionIndicator；reduce_motion 直接落位、收敛即停帧）。
+        let indicator = list_selection_rect(selected, count, width).map(|rect| {
+            SelectionIndicator::new(child_id(&id, "selection-indicator"), rect, highlight.to_hsla())
+                .radius(radius as f32)
+        });
+        let rows_stack = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .w(px(width as f32))
+            .children(indicator)
+            .children(rows);
 
         match (view_h, self.state) {
             (None, _) => div()
@@ -587,6 +591,19 @@ mod tests {
         assert_eq!(BOUNCE_DELAY_MS, 100);
         assert_eq!(BOUNCE_FORWARD_MS, 100);
         assert_eq!(BOUNCE_BACK_MS, 1000);
+    }
+
+    #[test]
+    fn list_selection_rect_truth() {
+        // 选中条 = 行容器坐标：x0、y=下标×行高(40)、宽=列表宽、高=背景带(30)
+        let r = list_selection_rect(Some(2), 8, 204.0).unwrap();
+        assert_eq!(r, IndicatorRect::new(0.0, 80.0, 204.0, 30.0));
+        assert_eq!(r.right(), 204.0);
+        assert_eq!(r.bottom(), 110.0);
+        // 越界 / 无选中 / 空列表 → 指示器不挂载
+        assert_eq!(list_selection_rect(Some(8), 8, 204.0), None);
+        assert_eq!(list_selection_rect(None, 8, 204.0), None);
+        assert_eq!(list_selection_rect(Some(0), 0, 204.0), None);
     }
 
     #[test]
