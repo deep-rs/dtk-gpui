@@ -1,0 +1,23 @@
+[package]
+name = "tray"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "DTK desktop tray integration for GPUI (StatusNotifierItem on Linux)"
+
+[dependencies]
+gpui-kit.workspace = true
+log = "0.4"
+anyhow = "1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+image = { workspace = true, features = ["png"] }
+
+# StatusNotifierItem + dbusmenu（Linux）：D-Bus 连接必须离开 GPUI 主线程，
+# async-io 不依赖 tokio reactor（与 BitFun/ely 同款约束）。
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+# GPUI 测试窗口（TestAppContext）只在测试构建启用。
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

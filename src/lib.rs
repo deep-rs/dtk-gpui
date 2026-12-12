@@ -6,6 +6,7 @@
 //! - [`icons`]：DCI 图标容器解析、三级查找链（dsg DCI → built-in → XDG SVG）、
 //!   `Icon::from_theme`。
 //! - [`widgets`]：DTK 全部控件（按钮/输入/列表/对话框/进度/特效……）。
+//! - [`tray`]（feature `tray`，默认关）：桌面托盘图标（Linux StatusNotifierItem）。
 //! - [`webview`]（feature `webview`，默认关）：web 承载层（DtkWebView +
 //!   DTK 桥），原生视图不走 GPUI 渲染管线。
 //!
@@ -15,5 +16,7 @@
 pub use icons;
 pub use theme;
 pub use widgets;
+#[cfg(feature = "tray")]
+pub use tray;
 #[cfg(feature = "webview")]
 pub use webview;
