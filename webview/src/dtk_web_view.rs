@@ -137,6 +137,9 @@ impl DtkWebView {
         // 页面缩放校准：上游按 gpui_scale/gdk_scale 设 zoom，而 WebKitGTK 的
         // devicePixelRatio 已跟随系统 DPI，二者相乘会放大两次（见函数注释）。
         sync_page_scale(&webview);
+        // 文件选择框接管：系统 GTK 对带 mime type 的 filter 会崩（见模块注释）。
+        #[cfg(target_os = "linux")]
+        crate::file_chooser::install(webview.raw());
         // 键盘焦点接线要在 build 之后（wry 容器子窗口此时已存在）。
         let focus = WebviewFocus::wire(webview.raw(), window);
         let webview = cx.new(|_| webview);

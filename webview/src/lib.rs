@@ -35,6 +35,8 @@
 
 pub mod bridge;
 mod dtk_web_view;
+#[cfg(target_os = "linux")]
+mod file_chooser;
 mod focus;
 mod native_window;
 
