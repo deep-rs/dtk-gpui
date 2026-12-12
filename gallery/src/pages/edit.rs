@@ -7,7 +7,7 @@ use widgets::a11y;
 /// Edit 页：输入族 6 件陈列（T11）。
 pub(crate) fn build_edit_page(
     g: &mut Gallery,
-    _window: &mut gpui_kit::Window,
+    window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
     p: &theme::Palette,
 ) -> gpui_kit::AnyElement {
@@ -34,6 +34,18 @@ pub(crate) fn build_edit_page(
         )
         .into_any_element(),
         "DLineEdit",
+    );
+    // A8/T8：下划线模式（聚焦 Accent 线从中心展开）；独立 InputState
+    //（一态一可见编辑器，T6 教训）。
+    let row_line_underline = cell(
+        widgets::line_edit_underline_with(
+            &g.underline_state,
+            "edit-line-underline",
+            a11y::label(a11y::KEY_INPUT_TEXT),
+            window,
+            cx,
+        ),
+        "DLineEdit 下划线模式（聚焦 Accent 线从中心展开，A8）",
     );
     let row_password = cell(
         widgets::password_edit_with(
@@ -67,10 +79,34 @@ pub(crate) fn build_edit_page(
         .into_any_element(),
         "DFileChooserEdit",
     );
+    // T6 A6：四种加减钮排布（Fluent spinBoxButtonLayout）；内核实体各自独立
+    // （同一 focus handle 挂多个编辑器会触发 a11y set_focus panic）。
     let row_spin = cell(
-        widgets::spin_box_with(&g.spin_state, a11y::label(a11y::KEY_INPUT_SPIN), cx)
+        widgets::SpinBox::new("edit-spin", &g.spin_v_state)
+            .arrangement(widgets::SpinBoxArrangement::Vertical)
             .into_any_element(),
-        "DSpinBox",
+        "DSpinBox · 垂直步进（缺省，↑ 上 / ↓ 下）",
+    );
+    let row_spin_sides = cell(
+        widgets::SpinBox::new("edit-spin-sides", &g.spin_sides_state)
+            .arrangement(widgets::SpinBoxArrangement::Horizontal)
+            .range(0, 10)
+            .into_any_element(),
+        "DSpinBox · 两侧箭头（↓ 左 / ↑ 右，range 0..10）",
+    );
+    let row_spin_right = cell(
+        widgets::SpinBox::new("edit-spin-right", &g.spin_right_state)
+            .arrangement(widgets::SpinBoxArrangement::Right)
+            .width(160.0)
+            .into_any_element(),
+        "DSpinBox · 右侧并排（↓ 左 / ↑ 右）",
+    );
+    let row_spin_plus_minus = cell(
+        widgets::SpinBox::new("edit-spin-plus-minus", &g.spin_pm_state)
+            .arrangement(widgets::SpinBoxArrangement::PlusMinus)
+            .width(160.0)
+            .into_any_element(),
+        "DSpinBox · 加减号（− 左 / + 右）",
     );
     let row_text = cell(
         div()
@@ -102,7 +138,7 @@ pub(crate) fn build_edit_page(
     let row_alert_line = alert_cell(
         widgets::alert_line_edit(
             "edit-alert-line",
-            &g.line_state,
+            &g.alert_line_state,
             &g.alert_line,
             320.0,
             cx,
@@ -163,10 +199,14 @@ pub(crate) fn build_edit_page(
                 .flex_col()
                 .gap(px(12.))
                 .child(row_line)
+                .child(row_line_underline)
                 .child(row_password)
                 .child(row_search)
                 .child(row_chooser)
                 .child(row_spin)
+                .child(row_spin_sides)
+                .child(row_spin_right)
+                .child(row_spin_plus_minus)
                 .child(row_text),
         )
         .child(

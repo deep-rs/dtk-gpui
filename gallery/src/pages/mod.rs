@@ -3,11 +3,15 @@
 use crate::prelude::*;
 
 pub(crate) mod buttons;
+pub(crate) mod breadcrumb_page;
+pub(crate) mod navigation_page;
+pub(crate) mod dial;
 pub(crate) mod dialog;
 pub(crate) mod drawer;
 pub(crate) mod edit;
 pub(crate) mod edits;
 pub(crate) mod effects;
+pub(crate) mod expander_page;
 pub(crate) mod filedialog;
 pub(crate) mod icons;
 pub(crate) mod imageviewer;
@@ -21,8 +25,27 @@ pub(crate) mod rubberband;
 pub(crate) mod scrollbar;
 pub(crate) mod selectors;
 pub(crate) mod sizemode;
+pub(crate) mod splitter;
+pub(crate) mod tableview_page;
+pub(crate) mod calendar_page;
+pub(crate) mod toolbar_page;
 pub(crate) mod spinner;
+pub(crate) mod stack_page;
 pub(crate) mod tabbar;
+pub(crate) mod colorpicker_page;
+pub(crate) mod range_slider_page;
+pub(crate) mod teachingtip_page;
+pub(crate) mod audio_meter_page;
+pub(crate) mod infobar_page;
+pub(crate) mod carousel_page;
+pub(crate) mod timerdial_page;
+pub(crate) mod timeline_page;
+pub(crate) mod spectrum_page;
+pub(crate) mod radialgauge_page;
+pub(crate) mod lyrics_page;
+pub(crate) mod dock_page;
+pub(crate) mod tour_page;
+pub(crate) mod tabwidget_page;
 pub(crate) mod tooltip;
 pub(crate) mod tree;
 pub(crate) mod widget;
@@ -32,11 +55,15 @@ pub(crate) mod window;
 pub(crate) mod webview;
 
 pub(crate) use buttons::build_buttons_page;
+pub(crate) use breadcrumb_page::build_breadcrumb_page;
+pub(crate) use navigation_page::build_navigation_page;
+pub(crate) use dial::build_dial_page;
 pub(crate) use dialog::build_dialog_page;
 pub(crate) use drawer::build_drawer_page;
 pub(crate) use edit::build_edit_page;
 pub(crate) use edits::build_edits_page;
 pub(crate) use effects::build_effects_page;
+pub(crate) use expander_page::build_expander_page;
 pub(crate) use filedialog::build_filedialog_page;
 pub(crate) use icons::build_icons_page;
 pub(crate) use imageviewer::build_imageviewer_page;
@@ -50,8 +77,27 @@ pub(crate) use rubberband::build_rubberband_page;
 pub(crate) use scrollbar::build_scrollbar_page;
 pub(crate) use selectors::build_selectors_page;
 pub(crate) use sizemode::build_sizemode_page;
+pub(crate) use splitter::build_splitter_page;
+pub(crate) use tableview_page::{build_tableview_page, demo_table_rows};
+pub(crate) use calendar_page::build_calendar_page;
+pub(crate) use toolbar_page::build_toolbar_page;
 pub(crate) use spinner::build_spinner_page;
+pub(crate) use stack_page::build_stack_page;
 pub(crate) use tabbar::build_tabbar_page;
+pub(crate) use colorpicker_page::build_colorpicker_page;
+pub(crate) use range_slider_page::build_range_slider_page;
+pub(crate) use teachingtip_page::build_teachingtip_page;
+pub(crate) use audio_meter_page::build_audio_meter_page;
+pub(crate) use infobar_page::build_infobar_page;
+pub(crate) use carousel_page::build_carousel_page;
+pub(crate) use timerdial_page::build_timerdial_page;
+pub(crate) use timeline_page::build_timeline_page;
+pub(crate) use spectrum_page::build_spectrum_page;
+pub(crate) use radialgauge_page::build_radialgauge_page;
+pub(crate) use lyrics_page::{build_lyrics_page, DEMO_LRC};
+pub(crate) use dock_page::build_dock_page;
+pub(crate) use tour_page::build_tour_page;
+pub(crate) use tabwidget_page::build_tabwidget_page;
 pub(crate) use tooltip::build_tooltip_page;
 pub(crate) use tree::build_tree_page;
 pub(crate) use widget::build_widget_page;
@@ -126,12 +172,42 @@ pub(crate) const PAGES: [&str; 16] = [
 ];
 
 /// gallery 额外页：系统图标陈列、树视图族、标签条、浮动消息、抽屉族、进度特效族、
-/// 编辑族、文件对话框、尺寸模式、webview 演示（不属于 Qt collections 的 16 页
-/// 回归范围；WebView 页 feature 门控，无 feature 时灰置）。
-pub(crate) const EXTRA_PAGES: [&str; 10] = [
+/// 编辑族、文件对话框、尺寸模式、webview 演示、表盘、分隔条、工具条、路径条
+/// （不属于 Qt collections 的 16 页回归范围；WebView 页 feature 门控，无
+/// feature 时灰置）。
+pub(crate) const EXTRA_PAGES: [&str; 33] = [
     "Icons", "Tree", "TabBar", "Message", "Drawer", "Effects", "Edits", "FileDialog", "SizeMode",
-    "WebView",
+    "WebView", "Dial", "Splitter", "ToolBar", "Table", "Calendar", "Expander", "Breadcrumb", "Navigation",
+    "Stack", "TabWidget", "Range", "ColorPicker", "TeachingTip", "Tour", "AudioMeter", "InfoBar",
+    "Carousel", "TimerDial", "Timeline", "Spectrum", "RadialGauge", "Lyrics", "Dock",
 ];
+
+/// AudioMeter 页在全表中的序号（EXTRA 第 25 项）。
+pub(crate) const AUDIO_METER_PAGE: usize = PAGES.len() + 24;
+
+/// InfoBar 页在全表中的序号（EXTRA 第 26 项）。
+pub(crate) const INFOBAR_PAGE: usize = PAGES.len() + 25;
+
+/// Carousel 页在全表中的序号（EXTRA 第 27 项）。
+pub(crate) const CAROUSEL_PAGE: usize = PAGES.len() + 26;
+
+/// TimerDial 页在全表中的序号（EXTRA 第 28 项）。
+pub(crate) const TIMERDIAL_PAGE: usize = PAGES.len() + 27;
+
+/// Timeline 页在全表中的序号（EXTRA 第 29 项）。
+pub(crate) const TIMELINE_PAGE: usize = PAGES.len() + 28;
+
+/// Spectrum 页在全表中的序号（EXTRA 第 30 项）。
+pub(crate) const SPECTRUM_PAGE: usize = PAGES.len() + 29;
+
+/// RadialGauge 页在全表中的序号（EXTRA 第 31 项）。
+pub(crate) const RADIAL_GAUGE_PAGE: usize = PAGES.len() + 30;
+
+/// Lyrics 页在全表中的序号（EXTRA 第 32 项）。
+pub(crate) const LYRICS_PAGE: usize = PAGES.len() + 31;
+
+/// Dock 页在全表中的序号（EXTRA 第 33 项）。
+pub(crate) const DOCK_PAGE: usize = PAGES.len() + 32;
 
 /// WebView 演示页在全表中的序号（EXTRA 第 10 项）。
 pub(crate) const WEBVIEW_PAGE: usize = PAGES.len() + 9;
@@ -162,7 +238,7 @@ pub(crate) fn build_placeholder_page(sel: usize, p: &theme::Palette) -> gpui_kit
             gpui_kit::div()
                 .text_size(px(13.))
                 .text_color(p.text_tips().to_hsla())
-                .child("该页真实控件由 widgets crate 逐族接入（T10+）；当前为路由占位。"),
+                .child("该页控件正在逐族接入；当前为路由占位。"),
         )
         .into_any_element()
 }

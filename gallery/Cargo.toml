@@ -6,6 +6,7 @@ publish = false
 description = "DTK collections showcase: 1:1 replica of the Qt collections sample, the acceptance baseline"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 gpui-kit.workspace = true
 image.workspace = true
 log = "0.4"

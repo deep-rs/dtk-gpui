@@ -60,7 +60,7 @@ pub(crate) fn build_tooltip_page(g: &mut Gallery, p: &theme::Palette) -> gpui_ki
                 .flex_col()
                 .gap(px(4.))
                 .child(stage().child(widgets::ToolTip::new("这是常显的 DToolTip 提示文本 ToolTip")))
-                .child(caption("QTipLabel · 16px · TextTips 60% · 宽 = 文本+6、高 = 行高+4")),
+                .child(caption("提示框 · 16px · 次要文字色 60% · 宽 = 文本+6、高 = 行高+4")),
         );
 
     // ---- DArrowRectangle：四向默认箭头 -----------------------------------
@@ -233,7 +233,7 @@ pub(crate) fn build_tooltip_page(g: &mut Gallery, p: &theme::Palette) -> gpui_ki
                 .text_size(px(13.))
                 .line_height(relative(1.4))
                 .text_color(p.text_tips().to_hsla())
-                .child("DToolTip：屏上是 Qt QTipLabel（应用字体 16px、TextTips 60%、宽 = 文本 advance + 6、高 = 行高 + 4），圆角 8/6、1px rgba(0,0,0,.1) 描边、平台阴影，约 2s 延迟出现。DArrowRectangle：四向尖角 popup，radius 3、箭头 12×8/16×16、圆角箭头 40×24、1px 描边、阴影 blur 20 offset (0,5)。"),
+                .child("DToolTip：应用字体 16px、次要文字色 60%、宽 = 文本宽 + 6、高 = 行高 + 4，圆角 8/6、1px 半透明黑描边、平台阴影，约 2s 延迟出现。DArrowRectangle：四向尖角弹出框，圆角 3、箭头 12×8/16×16、圆角箭头 40×24、1px 描边、阴影模糊 20 偏移 (0,5)。"),
         )
         .child(section("DToolTip", "悬停按钮 2s 后出现提示（与 collections 的 setToolTip 行为一致）；右侧为常显样例。"))
         .child(tip_row)

@@ -1,8 +1,8 @@
 //! menu 页（控件陈列）。
 
-use crate::prelude::*;
 use crate::app::Gallery;
-use crate::assets::{load_scaled_picture_smooth};
+use crate::assets::load_scaled_picture_smooth;
+use crate::prelude::*;
 
 /// collections 的 DMenu 示例图片（0..3 = DMenuPicture_1..4，4 = DMenu.png）。
 ///
@@ -32,7 +32,13 @@ fn dmenu_picture(index: usize, dark: bool) -> Arc<gpui_kit::RenderImage> {
             (350., 113.),
             (550., 373.),
         ];
-        let bg = |dark: bool| if dark { [0x25, 0x25, 0x25] } else { [0xF8, 0xF8, 0xF8] };
+        let bg = |dark: bool| {
+            if dark {
+                [0x25, 0x25, 0x25]
+            } else {
+                [0xF8, 0xF8, 0xF8]
+            }
+        };
         [
             SOURCES
                 .iter()
@@ -75,7 +81,11 @@ fn dmenu_region_contains(x: f64, y: f64) -> bool {
 /// `t` 为 2000ms 归一化时间。
 fn dmenu_stroke_opacity(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { 1.0 - 2.0 * t } else { 2.0 * t - 1.0 }
+    if t < 0.5 {
+        1.0 - 2.0 * t
+    } else {
+        2.0 * t - 1.0
+    }
 }
 
 /// Menu 页：DMenu 静态菜单卡 + DMenu.png 描边动画 + 右键 QMenu（T30）。
@@ -92,8 +102,8 @@ fn dmenu_stroke_opacity(t: f32) -> f32 {
 ///   点击菜单项或菜单外关闭；子菜单不展开（与标题栏菜单一致）。
 pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::AnyElement {
     use gpui_kit::{
-        div, img, point, px, Animation, AnimationExt as _, IntoElement, MouseButton, ObjectFit,
-        PathBuilder, Styled,
+        Animation, AnimationExt as _, IntoElement, MouseButton, ObjectFit, PathBuilder, Styled,
+        div, img, point, px,
     };
 
     let dark = g.dark;
@@ -148,16 +158,11 @@ pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::
             move |event, _window, cx| {
                 let pos = (f64::from(event.position.x), f64::from(event.position.y));
                 let _ = h.update(cx, |g, cx| {
-                    let local = (
-                        pos.0 - g.menu_image_origin.0,
-                        pos.1 - g.menu_image_origin.1,
-                    );
+                    let local = (pos.0 - g.menu_image_origin.0, pos.1 - g.menu_image_origin.1);
                     if dmenu_region_contains(local.0, local.1) {
                         g.menu_painted_once = true;
-                        g.menu_popup = Some((
-                            pos.0 - g.menu_root_origin.0,
-                            pos.1 - g.menu_root_origin.1,
-                        ));
+                        g.menu_popup =
+                            Some((pos.0 - g.menu_root_origin.0, pos.1 - g.menu_root_origin.1));
                         cx.notify();
                     }
                 });
@@ -273,8 +278,7 @@ pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::
                 .line_height(px(18.))
                 .text_color(p.text_tips().to_hsla())
                 .child(
-                    "交互：悬停大图播放 1s 渐隐描边循环；在蓝色描边区域右键弹出 QMenu\
-                     （子菜单只画箭头）。",
+                    "交互：悬停大图播放 1s 渐隐描边循环；在蓝色描边区域右键弹出菜单",
                 ),
         )
         .child(div().h(px(16.)))
@@ -294,7 +298,9 @@ pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::
         .child(picture(3, 350.0, 113.0))
         .child(div().h(px(70.)))
         .child(pane)
-        .child(div().h(px(30.)));
+        .child(div().h(px(30.)))
+        // T1/A1：通用弹出菜单组件（widgets::menu）——Menu/MenuBar 实机演示。
+        .child(build_menu_component_section(p));
 
     // 内容区根：滚动内容 + 根几何（popup 坐标换算）+ 弹出菜单。
     let mut root = div().flex_1().min_w(px(0.)).h_full().relative();
@@ -335,17 +341,13 @@ pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::
         // 点击菜单外任意处关闭（QMenu popup 语义；第一下只负责关菜单）。
         let close_left = {
             let h = g.handle.clone();
-            move |_: &gpui_kit::MouseDownEvent,
-                  _: &mut gpui_kit::Window,
-                  cx: &mut gpui_kit::App| {
+            move |_: &gpui_kit::MouseDownEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
                 let _ = h.update(cx, |g, cx| g.close_menu_popup(cx));
             }
         };
         let close_right = {
             let h = g.handle.clone();
-            move |_: &gpui_kit::MouseDownEvent,
-                  _: &mut gpui_kit::Window,
-                  cx: &mut gpui_kit::App| {
+            move |_: &gpui_kit::MouseDownEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
                 let _ = h.update(cx, |g, cx| g.close_menu_popup(cx));
             }
         };
@@ -403,6 +405,125 @@ pub(crate) fn build_menu_page(g: &mut Gallery, p: &theme::Palette) -> gpui_kit::
     }
 
     root.into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// T1/A1：通用弹出菜单（widgets::menu）演示区
+// ---------------------------------------------------------------------------
+
+/// 400ms 揭示动效 + DTK 主题的 Menu/MenuBar/ContextMenu/DropdownMenu 实机：
+/// 菜单条目走 gpui-kit PopupMenu（子菜单/键盘导航/勾选/禁用项），
+/// 打开动画与方向翻折由 widgets::menu 承担。
+fn build_menu_component_section(p: &theme::Palette) -> gpui_kit::AnyElement {
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::{IntoElement, Styled, div, px};
+    use widgets::{ContextMenuArea, DropdownMenuArea, MenuBar, MenuBarItem};
+
+    // 无副作用的条目处理器：PopupMenu 在点击后自行 dismiss。
+    fn noop(_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
+
+    let menubar = MenuBar::new("demo-menubar").items(vec![
+        MenuBarItem::new("文件", |menu, _, _| {
+            menu.item(PopupMenuItem::new("新建").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .item(PopupMenuItem::new("打开…").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .separator()
+            .item(PopupMenuItem::new("灰掉的项").disabled(true))
+            .separator()
+            .item(PopupMenuItem::new("退出").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+        }),
+        MenuBarItem::new("编辑", |menu, window, cx| {
+            menu.item(PopupMenuItem::new("自动换行").checked(true).on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .separator()
+            .submenu("导出为", window, cx, |sub, _, _| {
+                sub.item(PopupMenuItem::new("PDF").on_click(
+                    noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+                ))
+                .item(PopupMenuItem::new("图片").on_click(
+                    noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+                ))
+            })
+        }),
+    ]);
+
+    let dropdown =
+        DropdownMenuArea::new("demo-dropdown", |menu, _, _| {
+            menu.item(PopupMenuItem::new("刷新").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .item(PopupMenuItem::new("重命名").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .separator()
+            .item(PopupMenuItem::new("删除").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+        })
+        .child(widgets::PushButton::new("demo-dd-btn", "下拉菜单"));
+
+    let ctx =
+        ContextMenuArea::new("demo-ctx", |menu, _, _| {
+            menu.item(PopupMenuItem::new("复制").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .item(PopupMenuItem::new("粘贴").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+            .separator()
+            .item(PopupMenuItem::new("在终端中打开").on_click(
+                noop as fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App),
+            ))
+        })
+        .child(
+            div()
+                .id("demo-ctx-target")
+                .w(px(320.))
+                .h(px(88.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(p.frame_border().to_hsla())
+                .bg(p.item_background().to_hsla())
+                .text_size(px(13.))
+                .text_color(p.text_tips().to_hsla())
+                .child("在此区域右键（ContextMenu）"),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .w_full()
+                .text_size(px(20.))
+                .text_color(p.text_title().to_hsla())
+                .child("Menu 组件（菜单栏 / 下拉菜单 / 右键菜单）"),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(p.text_tips().to_hsla())
+                .child(
+                    "打开动效：400ms OutCubic 揭示（Fluent MenuPopupAnimator 口径），\
+                     贴窗底放不下自动向上翻折；打开时悬停其它菜单栏标题直接切换。",
+                ),
+        )
+        .child(menubar)
+        .child(dropdown)
+        .child(ctx)
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------------------

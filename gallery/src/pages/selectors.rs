@@ -88,6 +88,15 @@ pub(crate) fn build_selectors_page(g: &mut Gallery, cx: &gpui_kit::App, p: &them
     let slider_ticks = Slider::new(&g.slider_state2).length(507.0).ticks(7);
     let slider_vertical = Slider::new(&g.slider_state2).vertical().length(283.0);
 
+    // T5 值气泡 + 手柄 spring：拖动/悬浮时行下方显示气泡（DSlider::setTipValue，
+    // 显隐即时）；手柄 hover 放大 / 按下缩小（Fluent sliderInnerRadius 0.55/0.70/
+    // 0.40 归一 1.0/1.27/0.73，300ms spring 可中断重定向）；禁用无气泡无动效。
+    let slider_tip = Slider::new(&g.slider_state).length(300.0).tip_value(true);
+    let slider_tip_pct = Slider::new(&g.slider_state2).length(300.0).tip_value(true)
+        .tip_format(|v| format!("{:.0}%", v.round()));
+    let slider_tip_vertical = Slider::new(&g.slider_state2).vertical().length(283.0).tip_value(true);
+    let slider_tip_disabled = Slider::new(&g.slider_state).length(300.0).tip_value(true).disabled(true);
+
     // 组合框（T9/M14）：点开下拉；↑/↓ 移动高亮、Home/End 首尾、Enter/空格选中、
     // Esc/F4 收起。弹层是绝对定位绘制，放在页面末尾并预留 180px，展开态不被
     // 后续兄弟节点盖住。
@@ -148,6 +157,14 @@ pub(crate) fn build_selectors_page(g: &mut Gallery, cx: &gpui_kit::App, p: &them
         .child(cell(slider_icons.into_any_element(), "DSlider（左右图标）"))
         .child(cell(slider_ticks.into_any_element(), "DSlider（刻度 / 尖角柄）"))
         .child(cell(slider_vertical.into_any_element(), "DSlider（垂直）"))
+        .child(cell(slider_tip.into_any_element(), "DSlider（值气泡：拖动/悬停显示）"))
+        .child(cell(slider_tip_pct.into_any_element(), "DSlider（值气泡 + 自定义格式）"))
+        .child(cell(slider_tip_vertical.into_any_element(), "DSlider（垂直 + 值气泡）"))
+        .child(cell(slider_tip_disabled.into_any_element(), "DSlider（禁用：无气泡/无动效）"))
+        .child(label_caption(
+            "值气泡：强调色底/反色文本/圆角 8（紧凑 6），位置钳制在轨道内并跟随手柄；手柄 300ms 平滑缩放，悬停 ×1.27、按下 ×0.73。",
+            p,
+        ))
         .child(
             div().w_full().flex().justify_center().child(
                 gpui_kit::img(dslider_picture(0))

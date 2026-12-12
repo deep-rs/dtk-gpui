@@ -83,6 +83,145 @@ pub(crate) fn build_dialog_page(
         .button(DialogButton::recommend("dialog-kind-recommend", "推荐").default_button())
         .into_any_element();
 
+    // ---- T10：MessageBox（QMessageBox + DStyle）——标准按钮组合 + 图标级别。
+    // 交互：点击任一标准按钮记录到 msgbox_last（交互冒烟）。
+    let h_mb = g.handle.clone();
+    let mb_save = MessageBox::new("mb-save")
+        .icon(MessageBoxIcon::Question)
+        .title("提示")
+        .text("是否保存当前文档？")
+        .informative_text("关闭后将丢失未保存的修改。")
+        .width(273.0)
+        .buttons(StandardButtons::OK | StandardButtons::CANCEL)
+        .default_button(StandardButton::Ok)
+        .on_click(move |button, _, _window, cx| {
+            let _ = h_mb.update(cx, |g, cx| {
+                g.msgbox_last = Some(button.text_key().to_string().into());
+                cx.notify();
+            });
+        })
+        .into_any_element();
+
+    let h_mb2 = g.handle.clone();
+    let mb_overwrite = MessageBox::new("mb-overwrite")
+        .icon(MessageBoxIcon::Warning)
+        .title("警告")
+        .text("检测到同名文件，是否覆盖？")
+        .width(273.0)
+        .buttons(StandardButtons::YES | StandardButtons::NO | StandardButtons::CANCEL)
+        .on_click(move |button, _, _window, cx| {
+            let _ = h_mb2.update(cx, |g, cx| {
+                g.msgbox_last = Some(button.text_key().to_string().into());
+                cx.notify();
+            });
+        })
+        .into_any_element();
+
+    let mb_fail = MessageBox::new("mb-fail")
+        .icon(MessageBoxIcon::Critical)
+        .title("错误")
+        .text("无法连接到服务器。")
+        .width(302.0)
+        .buttons(StandardButtons::ABORT | StandardButtons::RETRY | StandardButtons::IGNORE)
+        .into_any_element();
+
+    let mb_done = MessageBox::new("mb-done")
+        .icon(MessageBoxIcon::Information)
+        .title("信息")
+        .text("操作已完成。")
+        .buttons(StandardButtons::OK)
+        .into_any_element();
+
+    let mb_noicon = MessageBox::new("mb-noicon")
+        .text("没有图标的消息框。")
+        .buttons(StandardButtons::OK | StandardButtons::CANCEL)
+        .into_any_element();
+
+    let msgbox_status = g.msgbox_last.clone().map(|key| {
+        format!(
+            "上次点击：{}（{}）",
+            widgets::i18n::t(&key),
+            key
+        )
+    });
+
+    // ---- T15：ContentDialog（ExWidgets ExContentDialog → WinUI 3）——自定义
+    // 内容区 + 默认按钮 accent。交互：结果记录到 content_dlg_last。
+    let (h_cd, h_cd_esc) = (g.handle.clone(), g.handle.clone());
+    let cd_confirm = ContentDialog::new("cd-confirm")
+        .title("删除项目")
+        .content_text("此操作不可撤销，确定要删除所选的 3 个项目吗？")
+        .secondary_button("取消")
+        .primary_button("删除")
+        .default_button(ContentDialogButton::Primary)
+        .on_click(move |result, _, _window, cx| {
+            let _ = h_cd.update(cx, |g, cx| {
+                g.content_dlg_last = Some(format!("ContentDialog 结果 = {result:?}").into());
+                cx.notify();
+            });
+        })
+        .on_escape(move |_window, cx| {
+            let _ = h_cd_esc.update(cx, |g, cx| {
+                // keyPressEvent Key_Escape：result None + reject。
+                g.content_dlg_last = Some("ContentDialog ESC → 关闭".into());
+                cx.notify();
+            });
+        })
+        .into_any_element();
+
+    // 自定义内容区（setContentWidget）：说明行 + 输入框（独立 InputState——
+    // T6 教训：一态一可见编辑器）。
+    let (h_cd2, h_cd2_esc) = (g.handle.clone(), g.handle.clone());
+    let cd_widget = ContentDialog::new("cd-widget")
+        .title("发布新版本")
+        .content_widget(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(gpui_kit::relative(1.5))
+                        .text_color(p.window_text().to_hsla())
+                        .child("版本说明将展示在更新日志中，留空则使用默认文案。"),
+                )
+                .child(widgets::line_edit_with(
+                    &g.cd_input_state,
+                    "cd-widget-input",
+                    a11y::label(a11y::KEY_INPUT_TEXT),
+                    cx,
+                )),
+        )
+        .secondary_button("取消")
+        .primary_button("发布")
+        .on_click(move |result, _, _window, cx| {
+            let _ = h_cd2.update(cx, |g, cx| {
+                g.content_dlg_last = Some(format!("ContentDialog 结果 = {result:?}").into());
+                cx.notify();
+            });
+        })
+        .on_escape(move |_window, cx| {
+            let _ = h_cd2_esc.update(cx, |g, cx| {
+                g.content_dlg_last = Some("ContentDialog ESC → 关闭".into());
+                cx.notify();
+            });
+        })
+        .into_any_element();
+
+    // 默认按钮落点变体：accent 落在 Close（suggest 形态），主按钮禁用。
+    let cd_disabled = ContentDialog::new("cd-disabled")
+        .title("清理缓存")
+        .content_text("共发现 1.2 GB 可清理缓存。")
+        .close_button("关闭")
+        .secondary_button("仅本次")
+        .primary_button("全部清理")
+        .primary_enabled(false)
+        .default_button(ContentDialogButton::Close)
+        .into_any_element();
+
+    let content_status = g.content_dlg_last.clone();
+
     // ---- T26：DAboutDialog（关于）——关闭后显示重开按钮
     let about_demo = if g.about_open {
         let h = g.handle.clone();
@@ -201,6 +340,22 @@ pub(crate) fn build_dialog_page(
                 .text_color(p.text_title().to_hsla())
                 .child("Dialog"),
         )
+        .when_some(msgbox_status, |d, status| {
+            d.child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_title().to_hsla())
+                    .child(status),
+            )
+        })
+        .when_some(content_status, |d, status| {
+            d.child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_title().to_hsla())
+                    .child(status),
+            )
+        })
         .child(
             div()
                 .text_size(px(13.))
@@ -209,6 +364,10 @@ pub(crate) fn build_dialog_page(
                     "DDialog：宽 380、标题栏 50（紧凑 40）+ 关闭钮（50 热区 / 12 图标）、\
                      标题 18px α.9 / 正文 16px α.7、按钮等分（间隙 13 = 5+3+5）。\
                      DInputDialog：+10px 间距 + DLineEdit + 取消/确定。\
+                     MessageBox：无标题栏（标题走 WM）、图标 32、文本 16px 左对齐、\
+                     按钮居中自适应宽 + 5px 间隙 + ✓/× 字形（KdeLayout 角色序）。\
+                     ContentDialog：WinUI 3 风、卡面 8 圆角 16 内距、双区底色（内容区 Base / \
+                     按钮带 Window）、按钮 [关闭][次][主] 居中 min 120×36、默认按钮 = accent。\
                      DAboutDialog：540×290、左列产品区 200 / 右列信息 300（可滚动）。\
                      DLicenseDialog：900×800、标题栏 50 + 5px 间距、行高 40、详情边距 20。",
                 ),
@@ -225,6 +384,38 @@ pub(crate) fn build_dialog_page(
                     p,
                 ))
                 .child(card("DInputDialog · 重命名", input, p))
+                .child(card(
+                    "MessageBox · Question + OK/Cancel（✓/× 字形、居中自适应宽、左对齐文本）",
+                    mb_save,
+                    p,
+                ))
+                .child(card(
+                    "MessageBox · Warning + Yes/No/Cancel（KdeLayout 角色序）",
+                    mb_overwrite,
+                    p,
+                ))
+                .child(card(
+                    "MessageBox · Critical + Abort/Retry/Ignore（→ Retry,Ignore,Abort）",
+                    mb_fail,
+                    p,
+                ))
+                .child(card("MessageBox · Information + OK（单钮居中）", mb_done, p))
+                .child(card("MessageBox · NoIcon（无图标缩进 20）", mb_noicon, p))
+                .child(card(
+                    "ContentDialog · 文本内容 + 三按钮（默认按钮 accent、结果冒烟）",
+                    cd_confirm,
+                    p,
+                ))
+                .child(card(
+                    "ContentDialog · 自定义内容区（setContentWidget：说明行 + 输入框）",
+                    cd_widget,
+                    p,
+                ))
+                .child(card(
+                    "ContentDialog · 主按钮禁用 + 默认按钮落 Close（accent 变体）",
+                    cd_disabled,
+                    p,
+                ))
                 .child(card(
                     "DDialog · Normal / Warning / Recommend",
                     kinds,

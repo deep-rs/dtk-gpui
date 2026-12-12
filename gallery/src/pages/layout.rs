@@ -34,7 +34,7 @@ pub(crate) fn build_layout_page(p: &theme::Palette) -> gpui_kit::AnyElement {
         .w(px(620.))
         .child(HorizontalLine::new("layout-hline"))
         .child(label_caption(
-            "DHorizontalLine · 3px 槽 + 1px 线居中 · ObviousBackground 10%（oracle #DFDFDF on #F8F8F8）",
+            "水平分隔线 · 3px 槽 + 1px 线居中 · 明显背景色 10%",
             p,
         ));
 

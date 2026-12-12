@@ -420,6 +420,52 @@ fn build_page(
         pages::build_sizemode_page(g, window, cx, p)
     } else if sel == pages::WEBVIEW_PAGE {
         pages::build_webview_page_or_notice(g, window, cx, p)
+    } else if sel == PAGES.len() + 10 {
+        pages::build_dial_page(g, p)
+    } else if sel == PAGES.len() + 11 {
+        pages::build_splitter_page(g, p)
+    } else if sel == PAGES.len() + 12 {
+        pages::build_toolbar_page(g, p)
+    } else if sel == PAGES.len() + 13 {
+        pages::build_tableview_page(g, p)
+    } else if sel == PAGES.len() + 14 {
+        pages::build_calendar_page(g, p)
+    } else if sel == PAGES.len() + 15 {
+        pages::build_expander_page(g, p)
+    } else if sel == PAGES.len() + 16 {
+        pages::build_breadcrumb_page(g, p)
+    } else if sel == PAGES.len() + 17 {
+        pages::build_navigation_page(g, p)
+    } else if sel == PAGES.len() + 18 {
+        pages::build_stack_page(g, p)
+    } else if sel == PAGES.len() + 19 {
+        pages::build_tabwidget_page(g, p)
+    } else if sel == PAGES.len() + 20 {
+        pages::build_range_slider_page(g, p)
+    } else if sel == PAGES.len() + 21 {
+        pages::build_colorpicker_page(g, cx, p)
+    } else if sel == PAGES.len() + 22 {
+        pages::build_teachingtip_page(g, p)
+    } else if sel == PAGES.len() + 23 {
+        pages::build_tour_page(g, p)
+    } else if sel == PAGES.len() + 24 {
+        pages::build_audio_meter_page(g, p)
+    } else if sel == PAGES.len() + 25 {
+        pages::build_infobar_page(g, cx, p)
+    } else if sel == PAGES.len() + 26 {
+        pages::build_carousel_page(g, p)
+    } else if sel == pages::TIMERDIAL_PAGE {
+        pages::build_timerdial_page(g, cx, p)
+    } else if sel == pages::TIMELINE_PAGE {
+        pages::build_timeline_page(g, cx, p)
+    } else if sel == pages::SPECTRUM_PAGE {
+        pages::build_spectrum_page(g, p)
+    } else if sel == pages::RADIAL_GAUGE_PAGE {
+        pages::build_radialgauge_page(g, p)
+    } else if sel == pages::LYRICS_PAGE {
+        pages::build_lyrics_page(g, p)
+    } else if sel == pages::DOCK_PAGE {
+        pages::build_dock_page(g, p)
     } else {
         build_placeholder_page(sel, p)
     }

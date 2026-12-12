@@ -149,16 +149,13 @@ pub(crate) fn build_edits_page(
                         .line_height(px(18.))
                         .text_color(p.text_tips().to_hsla())
                         .child(
-                            "DCrumbEdit：QTextEdit 面包屑容器（渐变胶囊 + 白字，回车按 splitter \
-                             切分，双击标签回到编辑态）；DKeySequenceEdit：只读行编辑 + 键标签 \
-                             （点击录制，纯修饰键跳过，最多 4 键）；DIpv4LineEdit：四段 0–255，\
-                             方向键跨段、数字溢出自动跳段。",
+                            "DCrumbEdit：面包屑编辑框（渐变胶囊 + 白字，回车按分隔符拆分，",
                         ),
                 )
                 .child(section(
                     "DCrumbEdit（面包屑 / 标签）",
-                    "标签 = 圆角 6/8 渐变胶囊（12 组 Qt 渐变、白字、可选 tagColor 圆点）；\
-                     回车把缓冲按 splitter 拆分追加（按文本去重）；双击标签可再次编辑；\
+                    "标签 = 圆角 6/8 渐变胶囊（12 组渐变、白字、可选 tagColor 圆点）；\
+                     回车把缓冲按分隔符拆分追加（按文本去重）；双击标签可再次编辑；\
                      Backspace 先退字符、缓冲空后退标签。",
                 ))
                 .child(
@@ -170,8 +167,7 @@ pub(crate) fn build_edits_page(
                         .child(div().w(px(520.)).child(crumb_tag))
                         .child(crumb_buttons)
                         .child(caption(
-                            "上行：可编辑（初始 主目录/文档/项目/dtk-gpui，splitter \"/\"）；\
-                             下行：只读 + tagColor 圆点样例。"
+                            "标签 = 圆角 6/8 渐变胶囊（12 组渐变、白字、可选 tagColor 圆点）；"
                                 .to_string(),
                         )),
                 )

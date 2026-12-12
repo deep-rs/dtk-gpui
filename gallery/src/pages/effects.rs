@@ -5,6 +5,32 @@ use crate::capture::SCREENSHOT_MODE;
 use crate::app::Gallery;
 use theme::font::DtkThemeFontExt;
 
+/// LiquidGauge 形状名（陈列标题用）。
+fn liquid_shape_label(shape: widgets::LiquidGaugeShape) -> &'static str {
+    match shape {
+        widgets::LiquidGaugeShape::Circle => "圆形",
+        widgets::LiquidGaugeShape::Rect => "矩形",
+        widgets::LiquidGaugeShape::Pin => "图钉",
+        widgets::LiquidGaugeShape::Triangle => "三角",
+    }
+}
+
+/// LiquidGauge 形状切换按钮。
+fn liquid_shape_button(
+    id: &'static str,
+    text: &str,
+    shape: widgets::LiquidGaugeShape,
+    state: &gpui_kit::Entity<widgets::LiquidGaugeState>,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::IntoElement;
+    let state = state.clone();
+    PushButton::new(id, text)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| s.set_shape(shape, cx));
+        })
+        .into_any_element()
+}
+
 /// Effects 页：水波进度 / 圆环进度（可点击）/ 跑马灯（T23）。
 pub(crate) fn build_effects_page(
     g: &mut Gallery,
@@ -76,6 +102,50 @@ pub(crate) fn build_effects_page(
         .text("30%")
         .bottom_text("下载中")
         .text_size(13.);
+    // ---- DCircleProgress 增强（T4）：title/format / center / 文本样式 -------
+    let circle_title_format = CircleProgress::new("circle-title-format")
+        .size(120., 120.)
+        .value(68)
+        .line_width(6.)
+        .chunk_color(p.highlight().to_hsla())
+        .background_color(p.obvious_background().to_hsla())
+        .title("下载")
+        .format("%p%");
+    let circle_center_widget = {
+        let tips = p.text_tips().to_hsla();
+        CircleProgress::new("circle-center")
+            .size(120., 120.)
+            .value(40)
+            .line_width(6.)
+            .chunk_color(p.highlight().to_hsla())
+            .background_color(p.obvious_background().to_hsla())
+            .center(move || {
+                div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(14.)).child("40 / 100"))
+                    .child(div().text_size(px(11.)).text_color(tips).child("中心控件"))
+                    .into_any_element()
+            })
+    };
+    let circle_text_styles = CircleProgress::new("circle-text-styles")
+        .size(120., 120.)
+        .value(30)
+        .line_width(6.)
+        .chunk_color(p.text_warning().to_hsla())
+        .background_color(p.obvious_background().to_hsla())
+        .title("Warning")
+        .title_color(p.text_warning().to_hsla())
+        .title_size(11.)
+        .format("%p%")
+        .value_color(p.text_warning().to_hsla())
+        .value_size(24.)
+        .text_spacing(8.);
+
 
     // ---- DWaterProgress：运行 / 冻结相位 / 100% ---------------------------
     let playing = g.water_state.read(cx).is_playing();
@@ -105,6 +175,87 @@ pub(crate) fn build_effects_page(
                 let v = s.value();
                 s.set_value(if v >= 100 { 0 } else { v + 10 });
                 cx.notify();
+            });
+        }
+    });
+
+    // ---- ExLiquidGauge：四形状 / 双层波 / 双色文本 -------------------------
+    let liquid_shape = g.liquid_gauge.read(cx).shape;
+    let liquid_value = g.liquid_gauge.read(cx).value;
+    let liquid_playing = g.liquid_gauge.read(cx).is_running();
+    let liquid_main = widgets::liquid_gauge("effects-liquid", &g.liquid_gauge, 150., 150., cx);
+    let liquid_shape_row = div()
+        .flex()
+        .gap(px(6.))
+        .children(vec![
+            liquid_shape_button("liquid-shape-circle", "圆形", widgets::LiquidGaugeShape::Circle, &g.liquid_gauge),
+            liquid_shape_button("liquid-shape-rect", "矩形", widgets::LiquidGaugeShape::Rect, &g.liquid_gauge),
+            liquid_shape_button("liquid-shape-pin", "图钉", widgets::LiquidGaugeShape::Pin, &g.liquid_gauge),
+            liquid_shape_button("liquid-shape-triangle", "三角", widgets::LiquidGaugeShape::Triangle, &g.liquid_gauge),
+        ]);
+    let liquid_toggle = PushButton::new(
+        "liquid-toggle",
+        if liquid_playing { "停止水波" } else { "开始水波" },
+    )
+    .on_click({
+        let st = g.liquid_gauge.clone();
+        move |_, _, cx| {
+            let playing = st.read(cx).is_running();
+            widgets::set_liquid_gauge_playing(&st, !playing, cx);
+        }
+    });
+    let liquid_plus = PushButton::new("liquid-plus", "值 +10").on_click({
+        let st = g.liquid_gauge.clone();
+        move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                let v = s.value;
+                s.set_value(if v >= 100.0 { 0.0 } else { v + 10.0 }, cx);
+            });
+        }
+    });
+
+    // ---- ExBorderBeam：沿边框路径的渐变光束（容器 + 按钮同配置）-----------
+    let beam_direction = g.border_beam.read(cx).direction;
+    let beam_count = g.border_beam.read(cx).beam_count;
+    let beam_view = widgets::BorderBeam::new("effects-border-beam", &g.border_beam)
+        .size(320., 180.)
+        .child(
+            div()
+                .text_size(px(14.))
+                .child("BorderBeam · 沿边框流动的渐变光束"),
+        );
+    let beam_button = widgets::BorderBeamButton::new(
+        "effects-border-beam-button",
+        "BorderBeamButton",
+        &g.border_beam,
+    )
+    .size(160., 44.)
+    .on_click({
+        let st = g.border_beam.clone();
+        move |_, _, cx| st.update(cx, |s, cx| s.restart_animation(cx))
+    });
+    let beam_direction_button = PushButton::new(
+        "beam-direction",
+        if beam_direction == widgets::BorderBeamDirection::Clockwise { "顺时针" } else { "逆时针" },
+    )
+    .on_click({
+        let st = g.border_beam.clone();
+        move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                let next = match s.direction {
+                    widgets::BorderBeamDirection::Clockwise => widgets::BorderBeamDirection::CounterClockwise,
+                    widgets::BorderBeamDirection::CounterClockwise => widgets::BorderBeamDirection::Clockwise,
+                };
+                s.set_direction(next, cx);
+            });
+        }
+    });
+    let beam_count_button = PushButton::new("beam-count", format!("光束数 {beam_count}")).on_click({
+        let st = g.border_beam.clone();
+        move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                let next = if s.beam_count >= widgets::BORDER_BEAM_MAX_BEAMS { 1 } else { s.beam_count + 1 };
+                s.set_beam_count(next, cx);
             });
         }
     });
@@ -445,7 +596,10 @@ pub(crate) fn build_effects_page(
                 .child(section(
                     "DCircleProgress（圆环进度）",
                     "默认 value 40 / lineWidth 3 / Qt::cyan + Qt::darkCyan；弧从 12 点顺时针；\
-                     背景弧从 12 点逆时针补足；点击圆环值 +10（可点击）。",
+                     背景弧从 12 点逆时针补足；点击圆环值 +10（可点击）。\
+                     增强（T4）：title/format——标题次级色 α×0.72、自动字号 9..14，数值 %p/%v/%m \
+                     格式、DemiBold 自动字号 12..32、间距 4（0..100）；center——中心控件占位后\
+                     不画文本（内容区 = min 边方形内缩 min(side/2, lineWidth+6)）。",
                 ))
                 .child(
                     div()
@@ -455,6 +609,62 @@ pub(crate) fn build_effects_page(
                         .child(cell(circle_default.into_any_element(), "默认（cyan/darkCyan）"))
                         .child(cell(circle_click.into_any_element(), "可点击：点击 +10%"))
                         .child(cell(circle_thick.into_any_element(), "lineWidth 8 + 双标签")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(28.))
+                        .child(cell(
+                            circle_title_format.into_any_element(),
+                            "title + format（自动字号/次级标题）",
+                        ))
+                        .child(cell(circle_center_widget.into_any_element(), "center：中心控件"))
+                        .child(cell(
+                            circle_text_styles.into_any_element(),
+                            "文本样式覆盖（色/字号/间距）",
+                        )),
+                )
+                .child(section(
+                    "MultiProgressRing（多环进度）",
+                    "外半径 = min(w,h)/2 − padding − width/2 − 1；逐环内缩 width+spacing，\
+                     半径 ≤ width/2 即停；起始角自 12 点顺时针，扫掠角 0..360；\
+                     中央详情：标签 + 数值徽标（1.5px 描边圆角），自动字号 9..13；\
+                     数值变化按 motion 契约走 spring。",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(28.))
+                        .child(cell(
+                            MultiProgressRing::new("multi-ring")
+                                .size(220.)
+                                .track_visible(true)
+                                .item(MultiProgressRingItem::new("CPU", 72.0)
+                                    .color(p.highlight().to_hsla()))
+                                .item(MultiProgressRingItem::new("内存", 48.0)
+                                    .color(p.text_warning().to_hsla()))
+                                .item(MultiProgressRingItem::new("磁盘", 26.0))
+                                .into_any_element(),
+                            "三环 + Track + 数值徽标",
+                        ))
+                        .child(cell(
+                            MultiProgressRing::new("multi-ring-arc")
+                                .size(160.)
+                                .start_angle(135.)
+                                .sweep_angle(270.)
+                                .ring_width(6.)
+                                .ring_spacing(3.)
+                                .track_visible(true)
+                                .cap(RingCap::Flat)
+                                .value_badge_visible(false)
+                                .item(MultiProgressRingItem::new("A", 80.0))
+                                .item(MultiProgressRingItem::new("B", 55.0))
+                                .item(MultiProgressRingItem::new("C", 30.0))
+                                .into_any_element(),
+                            "135° 起 / 270° 扫掠 / 平头 / 无徽标",
+                        )),
                 )
                 .child(section(
                     "DWaterProgress（水波进度）",
@@ -486,10 +696,58 @@ pub(crate) fn build_effects_page(
                         ),
                 )
                 .child(section(
+                    "ExLiquidGauge（水波图）",
+                    "外轮廓四形状（圆/矩形/图钉/三角）；正弦双层波（后层透明度可调）；\
+                     波幅按 sin(fraction·π) 边缘衰减且不超过内区高 14%；中心文本分未浸没/浸没两色；\
+                     相位每 16ms 按 elapsed/时长 推进（2400ms 一周期）。",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(28.))
+                        .child(cell(
+                            liquid_main,
+                            &format!("{}（{}%）", liquid_shape_label(liquid_shape), liquid_value),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(liquid_toggle)
+                        .child(liquid_plus)
+                        .child(liquid_shape_row),
+                )
+                .child(section(
+                    "ExBorderBeam（边框光束）",
+                    "沿圆角矩形边框路径流动的渐变光束：路径内缩 beamWidth/2+0.5，分段长 ≈2.5px，\
+                     头段最亮、尾部 4 段淡入；16ms 相位推进（一周 6000ms）；支持多束光均匀分布与\
+                     顺时针/逆时针；容器与按钮共用同一套绘制。",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(28.))
+                        .child(beam_view)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(px(8.))
+                                .child(beam_button)
+                                .child(beam_direction_button)
+                                .child(beam_count_button),
+                        ),
+                )
+                .child(section(
                     "CometProgress（慧光进度条）",
-                    "Romus 播放区设计稿提取的自绘进度：未播放段是等距光点，已播放段是\
-                     深→亮→浅的分段光带；播放头带多层辉光/圆环，拖出带重力衰减的粒子尾迹；\
-                     点击或拖拽可 seek（拖拽时粒子发射率 90/s → 240/s）。",
+                    "带慧光效果的进度条：未播放段是等距光点，已播放段是深→亮→浅的分段光带；\
+                     播放头带多层辉光与圆环，拖动时拖出带重力衰减的粒子尾迹；\
+                     点击或拖拽可跳转进度（拖拽时粒子更密集）。",
                 ))
                 .child(
                     div()

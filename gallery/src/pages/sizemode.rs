@@ -160,11 +160,11 @@ pub(crate) fn build_sizemode_page(
 
     // ---- 右表：控件 sizeHint 实测（t59_sizemode 探针，DTK 6.7.47 + 12pt 字体）
     let rows_widget: Vec<(&str, String, String)> = vec![
-        ("QPushButton \"OK\"", "48×28".into(), "52×36".into()),
+        ("按钮 \"OK\"", "48×28".into(), "52×36".into()),
         ("DIconButton（icon 16）", "28×28".into(), "36×36".into()),
         ("DLineEdit（text）", "152×30".into(), "152×36".into()),
         ("DSwitchButton", "48×28".into(), "58×32".into()),
-        ("QProgressBar（200 宽）", "200×36".into(), "200×40".into()),
+        ("进度条（200 宽）", "200×36".into(), "200×40".into()),
         ("DSpinBox", "129×34".into(), "141×40".into()),
         ("DSlider（200 宽）", "200×28".into(), "200×32".into()),
         ("DTitlebar", "118×40".into(), "144×50".into()),
@@ -225,7 +225,7 @@ pub(crate) fn build_sizemode_page(
         .items_start()
         .gap(px(16.))
         .child(div().w(px(384.)).child(build_table("PM 指标（随模式切换）", 224., &rows_variant)))
-        .child(div().w(px(340.)).child(build_table("控件 sizeHint（t59 探针）", 180., &rows_widget)));
+        .child(div().w(px(340.)).child(build_table("控件 sizeHint", 180., &rows_widget)));
 
     let constants = div()
         .w(px(724.))
