@@ -1,6 +1,6 @@
 # 平台特性与依赖矩阵（T1 spike）
 
-> 基线：gpui-kit 0.11.0 / gpui-pre 0.3.14（zed@f126950 快照），2026-12-02 盘点。
+> 基线：gpui-kit 0.13.0 / gpui-pre 0.3.16（gpui-fast），2026-12-13 更新。
 > 结论先行：四个 crate 均可在 Linux / macOS / Windows 编译；平台特定代码已用
 > `cfg(target_os)` 门控；跨平台风险集中在「运行时探测路径」而非编译。
 
@@ -28,7 +28,7 @@
 | `theme` | gpui-kit, serde_json | ✅ 纯 Rust | 调色板/尺寸纯计算 |
 | `icons` | gpui-kit, image, usvg, resvg | ✅ 纯 Rust | usvg/resvg 无系统库依赖；`lookup.rs` 的 XDG/DSG 系统图标链是 Linux 运行时增强（T11 会加开关） |
 | `widgets` | gpui-kit, log, serde_json, image, icons, theme | ✅ + Linux 门控 | `x11rb`/`raw-window-handle` 仅 `cfg(target_os = "linux")` |
-| `webview`（M6/T1） | gpui-kit, gpui-webview, lb-wry, log, serde_json, theme, widgets；Linux 另有 gtk/gdkx11/webkit2gtk/x11（键盘焦点接线，仅限本 crate） | ⚠️ feature-gated | `gpui-webview` 0.11.0（随 gpui-kit 版本列车）；Linux 需系统包 libwebkit2gtk-4.1-dev / libgtk-3-dev（gate-platform 5/6 断言不泄漏出 webview crate）；macOS WKWebView / Windows WebView2 走系统框架无额外依赖；**运行仅 Linux X11/XWayland**（上游硬规则，见 §4）；键盘焦点/IME 接线见 [webview.md](webview.md) |
+| `webview`（M6/T1） | gpui-kit, gpui-webview, wry, log, serde_json, theme, widgets；Linux 另有 gtk/gdkx11/webkit2gtk/x11（键盘焦点接线，仅限本 crate） | ⚠️ feature-gated | `gpui-webview` 0.13.0（随 gpui-kit 版本列车）；Linux 需系统包 libwebkit2gtk-4.1-dev / libgtk-3-dev（gate-platform 5/6 断言不泄漏出 webview crate）；macOS WKWebView / Windows WebView2 走系统框架无额外依赖；**运行仅 Linux X11/XWayland**（上游硬规则，见 §4）；键盘焦点/IME 接线见 [webview.md](webview.md) |
 | `gallery` | gpui-kit, image, icons, theme, widgets (+dtk-gpui feature `webview`) | ✅ 纯 Rust | `--features webview` 时 Linux 锁 X11 启动；无 feature 时 WebView 页灰置 |
 
 ## 3. 平台特定代码点清单（cfg 门控 / 运行时回退）

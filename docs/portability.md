@@ -15,7 +15,7 @@ cargo run -p gallery -- --smoke         # 无头冒烟：窗口渲染数秒后 e
 - Linux：X11（gpui-kit default `x11`）与 Wayland（默认启用）均支持；
   Linux 专属能力（顶窗 Motif hints/系统圆角、系统图标链、XDG 目录）
   由 `cfg(target_os = "linux")` 门控，见 [platform-matrix.md](platform-matrix.md)。
-- macOS / Windows：上游 gpui-pre 0.3.14 原生后端（Metal / DirectX）；
+- macOS / Windows：上游 gpui-pre 0.3.16 原生后端（Metal / DirectX）；
   CI 三平台矩阵见 [.github/workflows/ci.yml](../.github/workflows/ci.yml)。
 
 ## 2. 定制入口（库不绑定平台资产）
@@ -78,10 +78,11 @@ macOS/Windows 冒烟清单（窗口/字体/CJK/图标/FileDialog/HiDPI 125–200
   - ipc 协议（`window.ipc.postMessage` ↔ `dtk:response`/`dtk:locale`
     CustomEvent）详见 `webview/src/bridge/capability.rs` 模块文档；前端适配
     模块对接位 = `BridgeOptions.ipc_hook`（tauri-compat shim 接口位）。
-  - **lb-wry 的 IPC 用页面 URI 构造 `http::Request`（`Request::builder().uri(...)`）**：
+  - **历史上 lb-wry 的 IPC 用页面 URI 构造 `http::Request`（`Request::builder().uri(...)`）**：
     `file://` 等非 http(s) URI 上触发 IPC 会 panic（`InvalidUri`，T6 实测）。
-    本地前端资源**勿用 `file://` + `window.ipc`**：走 custom protocol / 本地
-    http 服务，或内嵌 HTML（`build_html`，初始文档 URI = `about:blank`）。
+    现已升级到 wry 0.57；本地前端资源仍**勿用 `file://` + `window.ipc`**：走
+    custom protocol / 本地 http 服务，或内嵌 HTML（`build_html`，初始文档 URI =
+    `about:blank`）。
   - 内嵌 HTML（`load_html`）的初始文档 URI 是 `about:blank` 且**会走**
     decide-policy；`bridge::build_html` 的白名单基线已显式放行它（其余导航
     仍全拒），自定义 `NavWhitelist` 替换基线时须保留该放行。

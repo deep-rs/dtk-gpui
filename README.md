@@ -3,7 +3,7 @@
 基于 **Rust + [GPUI Kit](https://gpui-kit.com)** 1:1 复刻 **DTK 6**（Deepin Tool Kit，dtkwidget 6.7）
 的可见控件、图标机制与主题系统，产出「可复用组件库 + 复刻 Qt `collections` 示例的 gallery」。
 
-- **行为层**继承 gpui-kit 0.11.0（不 fork），**外观层** DTK 化：调色板真值、像素规格、
+- **行为层**继承 gpui-kit 0.13.0（gpui-fast，不 fork），**外观层** DTK 化：调色板真值、像素规格、
   图标主题逐项对齐 DTK 源码与本机实测。
 - **验收基准**：gallery 与 Qt `collections` 示例逐页截图对照（几何、颜色、圆角、间距、
   字号、状态、图标主题行为），不做文本光栅化像素级要求。

@@ -38,10 +38,11 @@ let web = bridge::build_asset_dir(options, assets::AssetServer::new(dist, "index
 
 ### 2.1 问题与解法
 
-上游（gpui-webview 0.11.0 + lb-wry 0.53.3）只补了鼠标转发与失焦归还，**键盘
-焦点链路缺失**：X 输入焦点从不进入 webview 子窗口，页面收不到键盘输入，中文
-IME（fcitx5）无法输入（无预编辑、无 caret）。本层 `webview/src/focus.rs` 双向
-接线，点击 webview 时依次完成：
+0.11 时代的上游（gpui-webview 0.11.0 + lb-wry 0.53.3）只补了鼠标转发与失焦
+归还，**键盘焦点链路缺失**：X 输入焦点从不进入 webview 子窗口，页面收不到键盘
+输入，中文 IME（fcitx5）无法输入（无预编辑、无 caret）。本层 `webview/src/focus.rs`
+为此双向接线；gpui-webview 0.13.0 已自带 X11 键盘焦点，本层暂留以避免 IME
+回归。点击 webview 时依次完成：
 
 1. `XSetInputFocus(WebKit 视图窗口)`——键事件进 GTK 连接（焦点目标不能是 wry
    容器 foreign 窗口：GDK 不处理 foreign 窗口的 FocusIn，实测）；
