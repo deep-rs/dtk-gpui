@@ -18,13 +18,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use lb_wry::WebViewExtUnix as _;
+use wry::WebViewExtUnix as _;
 use webkit2gtk::{FileChooserRequest, FileChooserRequestExt as _, WebViewExt as _};
 
 /// 在 WebKit 视图上接管 `run-file-chooser`（Linux/GTK）。
 ///
 /// 必须在 webview 创建后调用；信号连接随视图对象存活，无需额外保活。
-pub(crate) fn install(wry: &lb_wry::WebView) {
+pub(crate) fn install(wry: &wry::WebView) {
     let view = wry.webview();
     view.connect_run_file_chooser(|_view, request| {
         present_chooser(request);

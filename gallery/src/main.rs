@@ -219,10 +219,14 @@ fn main() {
             // 边框/阴影）——对 DTK 窗口壳是多余的一层，四角会与
             // `widgets::WindowFrame` 的 12px 圆角叠成两道弧线（"叠加了多层"）。
             // DTK 的 DMainWindow 本身就是顶层壳，WindowFrame 直接作为根视图。
-            cx.open_window(options, |window, cx| {
-                cx.new(|cx| Gallery::new(selected, theme_mode, window, cx))
+            cx.spawn(async move |cx| {
+                cx.open_window(options, move |window, cx| {
+                    cx.new(|cx| Gallery::new(selected, theme_mode, window, cx))
+                })
+                .await
+                .expect("failed to open gallery window");
             })
-            .expect("failed to open gallery window");
+            .detach();
 
             // T22：--system-icons 开 Linux 系统图标链（其他平台 no-op + warn）。
             if system_icons {

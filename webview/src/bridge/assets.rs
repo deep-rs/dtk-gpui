@@ -2,7 +2,7 @@
 //!
 //! 前端源码构建产物（dist）经 wry 自定义协议加载：`dtkasset://localhost/<entry>`，
 //! 页面同源下的 `assets/…` 由本模块按扩展名给 MIME；未命中且无扩展名的路径
-//! 回退 `index.html`（SPA history 路由）。不用 `file://`：lb-wry 的 IPC handler
+//! 回退 `index.html`（SPA history 路由）。不用 `file://`：历史 lb-wry 的 IPC handler
 //! 用页面 URI 构造 `http::Request`，`file://` 页面发 `window.ipc` 会 panic
 //! （见 docs/portability.md §4）。
 //!
@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use lb_wry::http::{Request, Response, StatusCode};
+use wry::http::{Request, Response, StatusCode};
 
 /// 自定义协议 scheme（小写、无保留字符）。
 pub const ASSET_SCHEME: &str = "dtkasset";
@@ -289,11 +289,11 @@ mod tests {
 
     #[test]
     fn respond_forbids_symlink_escape_and_bad_entry() {
-        use lb_wry::http::StatusCode;
+        use wry::http::StatusCode;
 
         #[cfg(unix)]
-        fn request(server: &AssetServer, path: &str) -> lb_wry::http::StatusCode {
-            let req = lb_wry::http::Request::builder()
+        fn request(server: &AssetServer, path: &str) -> wry::http::StatusCode {
+            let req = wry::http::Request::builder()
                 .uri(format!("dtkasset://localhost{path}"))
                 .body(Vec::new())
                 .unwrap();
@@ -329,7 +329,7 @@ mod tests {
         // 入口本身带 ..（宿主侧配置错误）→ canonical 越界 → 403。
         let evil = AssetServer::new(&root, "../secret.html");
         std::fs::write(root.parent().unwrap().join("secret.html"), b"outside").unwrap();
-        let req = lb_wry::http::Request::builder()
+        let req = wry::http::Request::builder()
             .uri("dtkasset://localhost/")
             .body(Vec::new())
             .unwrap();
@@ -337,7 +337,7 @@ mod tests {
 
         // 根目录不存在 → 404（canonicalize 失败路径）。
         let missing = AssetServer::new("/tmp/dtkasset-no-such-root", "index.html");
-        let req = lb_wry::http::Request::builder()
+        let req = wry::http::Request::builder()
             .uri("dtkasset://localhost/index.html")
             .body(Vec::new())
             .unwrap();

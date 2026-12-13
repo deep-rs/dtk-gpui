@@ -8,9 +8,9 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-gpui-kit = "0.11.0"
-gpui-webview = "0.11.0"
-lb-wry = "0.53.3"
+gpui-kit = { version = "0.13.0", features = ["gpui-fast"] }
+gpui-webview = "0.13.0"
+wry = "0.57"
 image = { version = "0.25", default-features = false, features = ["webp", "gif"] }
 serde_json = "1"
 

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{App, Entity, PathPromptOptions, Window};
 use gpui_webview::WebViewHandle;
-use lb_wry::PageLoadEvent;
+use wry::PageLoadEvent;
 use serde_json::{Value, json};
 use theme::{ActiveDtkTheme, DtkTheme};
 
@@ -98,7 +98,7 @@ pub fn build(
     url: impl Into<String>,
     window: &mut Window,
     cx: &mut App,
-) -> lb_wry::Result<Entity<DtkWebView>> {
+) -> wry::Result<Entity<DtkWebView>> {
     build_with(BridgeOptions::default(), url, window, cx)
 }
 
@@ -108,7 +108,7 @@ pub fn build_with(
     url: impl Into<String>,
     window: &mut Window,
     cx: &mut App,
-) -> lb_wry::Result<Entity<DtkWebView>> {
+) -> wry::Result<Entity<DtkWebView>> {
     assemble(options, BridgeLoad::Url(url.into()), window, cx)
 }
 
@@ -119,7 +119,7 @@ pub fn build_html(
     html: impl Into<String>,
     window: &mut Window,
     cx: &mut App,
-) -> lb_wry::Result<Entity<DtkWebView>> {
+) -> wry::Result<Entity<DtkWebView>> {
     assemble(options, BridgeLoad::Html(html.into()), window, cx)
 }
 
@@ -127,13 +127,13 @@ pub fn build_html(
 ///
 /// 这是「前端源码 → 原工具链构建 → gpui 宿主运行」的宿主侧加载入口：dist
 /// 目录经 [`assets::AssetServer`] 以 `dtkasset://localhost/` 提供，页面内
-/// `window.ipc` 走 wry 原生 IPC（不用 `file://`，避免 lb-wry 的 URI panic）。
+/// `window.ipc` 走 wry 原生 IPC（不用 `file://`，避免历史 lb-wry 的 URI panic）。
 pub fn build_asset_dir(
     options: BridgeOptions,
     server: assets::AssetServer,
     window: &mut Window,
     cx: &mut App,
-) -> lb_wry::Result<Entity<DtkWebView>> {
+) -> wry::Result<Entity<DtkWebView>> {
     assemble(options, BridgeLoad::AssetDir(server), window, cx)
 }
 
@@ -148,14 +148,14 @@ fn assemble(
     load: BridgeLoad,
     window: &mut Window,
     cx: &mut App,
-) -> lb_wry::Result<Entity<DtkWebView>> {
+) -> wry::Result<Entity<DtkWebView>> {
     let (initial_content, whitelist) = match &load {
         BridgeLoad::Url(url) => (
-            lb_wry::WebViewBuilder::new().with_url(url.clone()),
+            wry::WebViewBuilder::new().with_url(url.clone()),
             NavWhitelist::with_initial(url.clone()),
         ),
         BridgeLoad::Html(html) => (
-            lb_wry::WebViewBuilder::new().with_html(html.clone()),
+            wry::WebViewBuilder::new().with_html(html.clone()),
             html_baseline_whitelist(),
         ),
         BridgeLoad::AssetDir(server) => {
@@ -165,7 +165,7 @@ fn assemble(
             whitelist.allow_prefix(server.origin_prefix());
             let server = server.clone();
             (
-                lb_wry::WebViewBuilder::new()
+                wry::WebViewBuilder::new()
                     .with_url(url)
                     .with_custom_protocol(assets::ASSET_SCHEME.to_string(), move |_id, request| {
                         server.respond(request)
@@ -200,7 +200,7 @@ fn assemble(
                 }
             }
         })
-        .with_ipc_handler(move |request: lb_wry::http::Request<String>| {
+        .with_ipc_handler(move |request: wry::http::Request<String>| {
             let body = request.body().clone();
             let app = app_async.clone();
             let slot = ipc_slot.clone();

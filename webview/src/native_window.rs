@@ -20,7 +20,7 @@
 //!
 //! # 缺口三：wry 容器 GtkWindow 不透明背景（透明 aux 窗黑底）
 //!
-//! lb-wry 在 GPUI 窗口内建 wry 容器（foreign X window）并在其上 realize 一个
+//! wry 0.57 在 GPUI 窗口内建 wry 容器（foreign X window）并在其上 realize 一个
 //! GtkWindow；GTK 默认把 widget 背景画成主题实色（DTK 深色≈黑），页眉透明的
 //! 桌面宠物窗口因此黑底（gpui 顶层与 WebKit 视图都已 ARGB，只这一层挡光）。
 //! 标准透明配方：`app-paintable=true` 抑制默认背景绘制（视觉已是 ARGB——
@@ -175,10 +175,10 @@ pub fn make_container_transparent(webview: &gpui_webview::WebView) {
     {
         use gtk::glib::Cast as _;
         use gtk::prelude::{ObjectExt as _, WidgetExt as _};
-        use lb_wry::WebViewExtUnix as _;
+        use wry::WebViewExtUnix as _;
 
-        // gpui_webview::WebView Deref 到 lb-wry（lib 名 wry）的 webview。
-        let wry: &lb_wry::WebView = webview;
+        // gpui_webview::WebView Deref 到 wry 0.57 的 webview。
+        let wry: &wry::WebView = webview;
         let Some(toplevel) = wry
             .webview()
             .toplevel()

@@ -1,6 +1,6 @@
 //! DtkWebView —— [`gpui_webview::WebView`] 的 DTK 包装层（M6/T2）。
 //!
-//! 上游真值（lb-wry 0.53.3 / gpui-webview 0.11.0 源码）：
+//! 上游真值（wry 0.57.4 / gpui-webview 0.13.0 源码）：
 //! - bounds 跟随由上游 `WebViewElement::prepaint` 完成（`set_geometry(bounds,
 //!   content_mask)` + hitbox 挡鼠标 + scale_factor 补偿），本层**不做换算**，也
 //!   不手动 `set_bounds`（上游硬规则 2）。
@@ -8,7 +8,7 @@
 //!   （或 `set_visible(false)`），否则原生子视图停在旧位置盖住窗口。
 //! - 初始 `load_uri` 不走 WebKitGTK `decide-policy`，白名单只拦后续交互导航
 //!   （拒航 = `webkit_policy_decision_ignore`）。
-//! - 上游内建 `load_url(&mut self)` 静默丢弃 `Result`；本层经 `raw()` 走 lb-wry
+//! - 上游内建 `load_url(&mut self)` 静默丢弃 `Result`；本层经 `raw()` 走 wry
 //!   层拿回 `Result` 并日志化错误。
 //!
 //! 职责：builder 创建（`Result` 上传）、持有 `Entity<WebView>`、白名单导航基线、
@@ -21,7 +21,7 @@ use gpui_kit::{
     App, Entity, MouseDownEvent, Render, Subscription, Window, canvas, div, prelude::*,
 };
 use gpui_webview::WebView;
-use lb_wry::WebViewBuilder;
+use wry::WebViewBuilder;
 
 use crate::bridge::{self, css_vars};
 use crate::focus::WebviewFocus;
@@ -116,7 +116,7 @@ impl DtkWebView {
         url: impl Into<String>,
         window: &mut Window,
         cx: &mut App,
-    ) -> lb_wry::Result<Entity<Self>> {
+    ) -> wry::Result<Entity<Self>> {
         let url = url.into();
         let whitelist = NavWhitelist::with_initial(url.clone());
         let builder = WebViewBuilder::new()
@@ -126,13 +126,13 @@ impl DtkWebView {
     }
 
     /// 低层构造：调用方自带 wry builder（IPC/页面加载等 builder 期钩子在
-    /// `lb_wry::WebViewBuilder` 上，bridge 模块经此接线）与白名单。
+    /// `wry::WebViewBuilder` 上，bridge 模块经此接线）与白名单。
     pub fn build_with(
         builder: WebViewBuilder,
         whitelist: NavWhitelist,
         window: &mut Window,
         cx: &mut App,
-    ) -> lb_wry::Result<Entity<Self>> {
+    ) -> wry::Result<Entity<Self>> {
         let webview = WebView::build(builder, window, cx)?;
         // 页面缩放校准：上游按 gpui_scale/gdk_scale 设 zoom，而 WebKitGTK 的
         // devicePixelRatio 已跟随系统 DPI，二者相乘会放大两次（见函数注释）。
@@ -165,13 +165,13 @@ impl DtkWebView {
     }
 
     /// 当前页面 URL。
-    pub fn url(&self, cx: &App) -> lb_wry::Result<String> {
+    pub fn url(&self, cx: &App) -> wry::Result<String> {
         self.webview.read(cx).url()
     }
 
     /// 加载 URL：走 `raw()` 层拿回 `Result`（上游内建 `load_url` 静默丢弃），
     /// 错误日志化后原样上传。
-    pub fn load_url(&self, url: &str, cx: &App) -> lb_wry::Result<()> {
+    pub fn load_url(&self, url: &str, cx: &App) -> wry::Result<()> {
         let result = self.webview.read(cx).raw().load_url(url);
         if let Err(error) = &result {
             log::warn!("DtkWebView: load_url({url}) failed: {error:#}");
@@ -180,13 +180,13 @@ impl DtkWebView {
     }
 
     /// 页面内执行 JS（bridge 推送 CSS 变量/事件的基础通道）。
-    pub fn evaluate_script(&self, js: &str, cx: &App) -> lb_wry::Result<()> {
+    pub fn evaluate_script(&self, js: &str, cx: &App) -> wry::Result<()> {
         self.webview.read(cx).evaluate_script(js)
     }
 
     /// 显式设置可见性。**离树/隐藏路径必须经此置 false**：上游 prepaint 对
     /// 隐藏实体跳过几何同步，不显式隐藏会让原生子视图停在旧位置盖住窗口。
-    pub fn set_visible(&self, visible: bool, cx: &App) -> lb_wry::Result<()> {
+    pub fn set_visible(&self, visible: bool, cx: &App) -> wry::Result<()> {
         self.webview.read(cx).set_visible(visible)
     }
 

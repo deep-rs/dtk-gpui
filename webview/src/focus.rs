@@ -1,6 +1,6 @@
 //! Linux 键盘焦点接线（X11）——页面可输入（含 IME 中文）的前提。
 //!
-//! # 上游缺口（gpui-webview 0.11.0 + lb-wry 0.53.3，X11 子窗口承载）
+//! # 上游缺口（gpui-webview 0.13.0 + wry 0.57.4，X11 子窗口承载）
 //!
 //! wry 给 webview 造的容器 X11 子窗口从不成为 X 输入焦点窗口：点击页面后焦点
 //! 仍停在 GPUI 顶层窗口，按键全部由 GPUI 消费，页面（含 IME 预编辑）收不到键
@@ -34,7 +34,7 @@
 use std::rc::Rc;
 
 use gpui_kit::Window;
-use lb_wry::WebView;
+use wry::WebView;
 
 #[cfg(target_os = "linux")]
 use gpui_kit::{Bounds, Pixels, Point};
@@ -141,7 +141,7 @@ fn should_focus_webview(position: Point<Pixels>, bounds: &Bounds<Pixels>) -> boo
 #[cfg(target_os = "linux")]
 fn gtk_focus_engage(wry: &WebView) -> (Box<dyn Fn()>, Box<dyn Fn()>) {
     use gtk::prelude::WidgetExt as _;
-    use lb_wry::WebViewExtUnix as _;
+    use wry::WebViewExtUnix as _;
     use webkit2gtk::{InputMethodContextExt as _, WebViewExt as _};
 
     let view = wry.webview();
@@ -205,7 +205,7 @@ fn synthetic_focus_event(window: &gtk::gdk::Window, is_in: bool) -> gtk::gdk::Ev
 /// 原始句柄；GPUI 自带的固有 `window_handle()` 返回的是 AnyWindowHandle）。
 #[cfg(target_os = "linux")]
 pub(crate) fn host_window_xid(window: &Window) -> Option<x11::xlib::Window> {
-    use lb_wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = HasWindowHandle::window_handle(window).ok()?.as_raw();
     match handle {
         RawWindowHandle::Xcb(handle) => Some(u64::from(handle.window.get()) as _),
@@ -229,7 +229,7 @@ fn webview_window_xid(wry: &WebView) -> Option<x11::xlib::Window> {
     use gtk::gdk::EventMask;
     use gtk::glib::Cast;
     use gtk::prelude::WidgetExt as _;
-    use lb_wry::WebViewExtUnix as _;
+    use wry::WebViewExtUnix as _;
 
     let view = wry.webview();
     let window = view.window()?;
@@ -268,7 +268,7 @@ fn set_input_focus(window: x11::xlib::Window) {
 fn debug_probe(wry: &WebView) {
     use gtk::glib;
     use gtk::prelude::{Cast as _, GtkWindowExt as _, WidgetExt as _};
-    use lb_wry::WebViewExtUnix as _;
+    use wry::WebViewExtUnix as _;
     if std::env::var("DTK_WEBVIEW_FOCUS_DEBUG").is_err() {
         return;
     }

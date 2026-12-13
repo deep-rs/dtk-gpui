@@ -1,13 +1,13 @@
 //! webview —— dtk-gpui 的 web 承载层（facade feature `webview`，默认关）。
 //!
 //! 基于 [`gpui_webview`]（上游 longbridge/gpui-kit `crates/webview`，与 gpui-kit
-//! 同 monorepo 同版本列车，wry 用 lb-wry fork）。本 crate 在其上包一层
+//! 同 monorepo 同版本列车，wry 用上游 wry 0.57）。本 crate 在其上包一层
 //! `DtkWebView`：布局 bounds 跟随、显式隐藏、DTK 主题/字体/缩放/i18n 桥与
 //! `window.dtk` 能力桥。
 //!
 //! 原生视图不走 GPUI 渲染管线，DTK 像素 oracle 契约不适用。
 //!
-//! # 上游五条硬规则（gpui-webview 0.11.0 README，违反即坏）
+//! # 上游五条硬规则（gpui-webview 0.13.0 README，违反即坏）
 //!
 //! 1. **创建必须走 `WebView::build`**：把 webview 挂到活 GPUI 窗口并完成平台侧
 //!    安装（Linux 由 GPUI 驱动 GTK 初始化）；`Result` 向上传播，不吞错。裸
