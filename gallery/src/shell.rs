@@ -124,10 +124,7 @@ impl Render for Gallery {
                                     .hover(|s| s.bg(p.item_background().to_hsla()))
                                     .on_click(move |_, _, cx| {
                                         let _ = h.update(cx, |g, cx| {
-                                            g.selected = i;
-                                            g.sync_effects_playing(cx);
-                                            g.sync_imageviewer_gif(cx);
-                                            cx.notify();
+                                            g.select_page(i, cx);
                                         });
                                     })
                             })
@@ -251,7 +248,7 @@ impl Render for Gallery {
                             });
                         }),
                 )
-                .child(
+                .child(gpui_kit::deferred(
                     div()
                         .absolute()
                         // QMenu::popup(optionButton.bottomLeft)：y = 标题栏底 − 1。
@@ -319,7 +316,7 @@ impl Render for Gallery {
                                     }
                                 }),
                         ),
-                );
+                ));
         }
 
         // ---- 关于弹窗（菜单「关于」）：DAboutDialog 居中 + 半透明遮罩
@@ -343,7 +340,7 @@ impl Render for Gallery {
                         cx.notify();
                     });
                 });
-            root = root.child(
+            root = root.child(gpui_kit::deferred(
                 div()
                     .id("gallery-about-overlay")
                     .absolute()
@@ -353,7 +350,7 @@ impl Render for Gallery {
                     .items_center()
                     .justify_center()
                     .child(dialog),
-            );
+            ));
         }
 
         WindowFrame::new("gallery-window", root).top_level()

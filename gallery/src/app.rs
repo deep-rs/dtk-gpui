@@ -1406,6 +1406,26 @@ impl Gallery {
         gallery
     }
 
+    /// 切页：更新选中页并同步依赖页面可见性的状态。
+    ///
+    /// WebView 页的原生子视图离树后不会自动消失（gpui-webview 的 prepaint 对
+    /// 隐藏实体跳过几何同步），必须显式 hide，否则它会停在旧位置盖住新页面；
+    /// 切回时再 show。
+    pub(crate) fn select_page(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.selected = index;
+        #[cfg(feature = "webview")]
+        if let Some(web) = &self.webview {
+            if index == crate::pages::WEBVIEW_PAGE {
+                web.read(cx).show(cx);
+            } else {
+                web.read(cx).hide(cx);
+            }
+        }
+        self.sync_effects_playing(cx);
+        self.sync_imageviewer_gif(cx);
+        cx.notify();
+    }
+
     /// 进度特效只在 Effects 页可见时运行。
     ///
     /// `DWaterProgress::start()` 的 33ms 循环与慧光进度条的 16ms 循环都会
