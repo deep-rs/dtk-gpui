@@ -1,3 +1,14 @@
+dtk-gpui (0.2.2) unstable; urgency=medium
+
+  * Dependencies: upgrade gpui-kit/gpui-webview to 0.13.0 on the gpui-fast
+    engine (GPUI gpui-pre 0.3.16) and wry 0.57, dropping lb-wry; pin the
+    Rust toolchain to 1.100.
+  * Gallery: draw titlebar menus and the about dialog as deferred overlays
+    so they stay above the native webview, and hide/show the webview when
+    leaving or returning to its page.
+
+ -- re2zero <yangwu@uniontech.com>  Sun, 13 Dec 2026 21:44:37 +0800
+
 dtk-gpui (0.2.1) unstable; urgency=medium
 
   * Tray: new Linux StatusNotifierItem + dbusmenu integration (feature-gated

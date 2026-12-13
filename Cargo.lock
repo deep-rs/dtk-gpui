@@ -1712,7 +1712,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dtk-gpui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gpui-kit",
  "icons",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "gallery"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "dtk-gpui",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "icons"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gpui-kit",
  "image",
@@ -7892,7 +7892,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gpui-kit",
  "log",
@@ -8296,7 +8296,7 @@ dependencies = [
 
 [[package]]
 name = "tray"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "futures",
@@ -8867,7 +8867,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gdkx11",
  "gpui-kit",
@@ -9116,7 +9116,7 @@ dependencies = [
 
 [[package]]
 name = "widgets"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
