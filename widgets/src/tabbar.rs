@@ -23,7 +23,9 @@
 //!   左移 1 后等价中心 +0.5px）。**DTabBar::paintEvent 强制 rightButtonSize 为空**
 //!   → 关闭钮不占文本区（文本始终在整条居中）。有图标时图标盒 14 在 paint-local
 //!   (7,9)（14 = PM_SmallIconSize；y = label 矩形整型中心 −7 = 9，比绘制矩形
-//!   居中高 1px），文本区左移到 26。
+//!   居中高 1px），文本区左移到 26。以上是默认档；[`TabItem::icon_size`]
+//!   可覆盖图标边长（宽度增量、文本区左移量随动），[`TabItem::icon_inline`]
+//!   把图标与文本改为整体居中、文本紧跟图标左对齐。
 //! - 选中底 Highlight、文字 HighlightedText；未选中底 ItemBackground
 //!   （黑 3% / 白 5%），hover 底 ObviousBackground（黑/白 10%）；文字
 //!   WindowText（α .7）。
@@ -687,14 +689,90 @@ pub fn tab_width(text_width: f64, closable: bool, icon: bool) -> f64 {
 
 /// 尺寸模式版本的标签宽度（基数 = `PM_TabBarTabHSpace + 34`：46 / 50）。
 pub fn tab_width_for(mode: SizeMode, text_width: f64, closable: bool, icon: bool) -> f64 {
+    tab_width_for_icon(mode, text_width, closable, icon.then_some(TAB_ICON_SIZE))
+}
+
+/// 带图标边长覆盖的标签宽度：图标增量 = 边长 + [`TAB_ICON_GAP`]。
+pub fn tab_width_for_icon(
+    mode: SizeMode,
+    text_width: f64,
+    closable: bool,
+    icon_size: Option<f64>,
+) -> f64 {
     let mut w = text_width.max(0.0) + crate::sizemode::tab_width_base(mode);
     if closable {
         w += TAB_CLOSE_EXTRA;
     }
-    if icon {
-        w += TAB_ICON_SIZE + TAB_ICON_GAP;
+    if let Some(size) = icon_size {
+        w += size.max(0.0) + TAB_ICON_GAP;
     }
     w.ceil()
+}
+
+/// 标签内容的 paint-local 几何（图标盒与文本区）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabContentGeometry {
+    /// 图标盒左边（无图标时为 0）。
+    pub icon_left: f64,
+    /// 图标盒顶边（无图标时为 0）。
+    pub icon_top: f64,
+    /// 图标盒边长（无图标时为 0）。
+    pub icon_size: f64,
+    /// 文本区左边。
+    pub text_left: f64,
+    /// 文本区右边距。
+    pub text_right: f64,
+    /// 文本在文本区内居中（DTK 原版）还是左对齐（内联图标）。
+    pub text_centered: bool,
+}
+
+/// 计算标签内图标与文本的布局。
+///
+/// - 无图标：文本区 = [8, 宽−7)，居中。
+/// - 默认（`inline=false`）：图标 14 @ (7,9)，文本区左移到图标右侧 4px，
+///   仍在剩余区域居中（DTK 原版）。
+/// - `inline=true`：图标与文本作为整体居中；文本紧跟图标左对齐。
+pub fn tab_content_geometry(
+    paint_w: f64,
+    paint_h: f64,
+    icon_size: Option<f64>,
+    text_width: f64,
+    inline: bool,
+) -> TabContentGeometry {
+    let Some(size) = icon_size else {
+        return TabContentGeometry {
+            icon_left: 0.0,
+            icon_top: 0.0,
+            icon_size: 0.0,
+            text_left: TAB_TEXT_LEFT,
+            text_right: TAB_TEXT_RIGHT,
+            text_centered: true,
+        };
+    };
+    let size = size.max(0.0);
+    // y = label 矩形整型中心 − size/2，比绘制矩形几何中心高 1px（14px 时 = 9）。
+    let icon_top = (paint_h - size) / 2.0 - 1.0;
+    if inline {
+        let content = size + TAB_ICON_LABEL_GAP + text_width.max(0.0);
+        let left = ((paint_w - content) / 2.0).max(TAB_ICON_LEFT);
+        TabContentGeometry {
+            icon_left: left,
+            icon_top,
+            icon_size: size,
+            text_left: left + size + TAB_ICON_LABEL_GAP,
+            text_right: left,
+            text_centered: false,
+        }
+    } else {
+        TabContentGeometry {
+            icon_left: TAB_ICON_LEFT,
+            icon_top,
+            icon_size: size,
+            text_left: TAB_TEXT_LEFT + size + TAB_ICON_LABEL_GAP,
+            text_right: TAB_TEXT_RIGHT,
+            text_centered: true,
+        }
+    }
 }
 
 /// 标签命中矩形（x, w）序列：相邻无间隙（QTabBar tabRect 首尾相接）。
@@ -876,10 +954,15 @@ pub fn measure_text_width(window: &mut Window, text: &str, family: &str, size: f
 #[derive(Clone)]
 pub struct TabItem {
     pub label: SharedString,
-    /// 可选前置图标（14px，选中时跟随 HighlightedText 着色）。
+    /// 可选前置图标（默认 14px，选中时跟随 HighlightedText 着色）。
     pub icon: Option<DtkIcon>,
     /// 该标签是否显示关闭钮（默认 true；插件接管的标签为 false）。
     pub closable: bool,
+    /// 图标边长覆盖（`None` = [`TAB_ICON_SIZE`] 14）。
+    pub icon_size: Option<f64>,
+    /// 图标与文本作为整体居中（默认 false = DTK 原版：图标贴左、
+    /// 文本在剩余区域居中）。
+    pub icon_inline: bool,
 }
 
 impl TabItem {
@@ -888,6 +971,8 @@ impl TabItem {
             label: label.into(),
             icon: None,
             closable: true,
+            icon_size: None,
+            icon_inline: false,
         }
     }
 
@@ -900,6 +985,30 @@ impl TabItem {
         self.closable = closable;
         self
     }
+
+    /// 覆盖图标边长（DTK 默认 14 = PM_SmallIconSize）。
+    pub fn icon_size(mut self, size: f64) -> Self {
+        self.icon_size = Some(size.max(0.0));
+        self
+    }
+
+    /// 图标与文本作为整体居中，而不是图标贴左、文本在剩余区域居中。
+    pub fn icon_inline(mut self, inline: bool) -> Self {
+        self.icon_inline = inline;
+        self
+    }
+}
+
+/// 渲染用的标签快照（从 [`TabItem`] 摘出，避免渲染期借用状态）。
+#[derive(Clone)]
+struct TabVisual {
+    label: SharedString,
+    icon: Option<DtkIcon>,
+    closable: bool,
+    /// 图标边长（无图标为 None）。
+    icon_size: Option<f64>,
+    /// 图标与文本整体居中。
+    inline: bool,
 }
 
 /// 一次按下/拖动过程。
@@ -1269,8 +1378,11 @@ impl TabBarState {
             .iter()
             .zip(texts.iter())
             .map(|(t, &text)| {
-                tab_width_for(mode, text, closable && t.closable, t.icon.is_some())
-                    .clamp(min, max)
+                let icon_size = t
+                    .icon
+                    .as_ref()
+                    .map(|_| t.icon_size.unwrap_or(TAB_ICON_SIZE));
+                tab_width_for_icon(mode, text, closable && t.closable, icon_size).clamp(min, max)
             })
             .collect();
         (texts, widths)
@@ -1471,10 +1583,19 @@ impl RenderOnce for TabBar {
         let drag_order = drag.map(|p| {
             drag_preview_order(snapshot.tabs.len(), p.index, p.insert)
         });
-        let tab_data: Vec<(SharedString, Option<DtkIcon>, bool)> = snapshot
+        let tab_data: Vec<TabVisual> = snapshot
             .tabs
             .iter()
-            .map(|t| (t.label.clone(), t.icon.clone(), t.closable))
+            .map(|t| TabVisual {
+                label: t.label.clone(),
+                icon: t.icon.clone(),
+                closable: t.closable,
+                icon_size: t
+                    .icon
+                    .as_ref()
+                    .map(|_| t.icon_size.unwrap_or(TAB_ICON_SIZE)),
+                inline: t.icon_inline,
+            })
             .collect();
         if (scroll_offset - stored_scroll).abs() > 0.5 || (inset - stored_inset).abs() > 0.5 {
             state.update(cx, |s, _| {
@@ -1554,7 +1675,8 @@ impl RenderOnce for TabBar {
             let is_sel = selected == Some(i);
             let is_hover = hovered == Some(i);
             let is_dragged = drag.map(|p| p.index == i).unwrap_or(false);
-            let (label, icon, tab_closable) = tab_data[i].clone();
+            let tab = tab_data[i].clone();
+            let (label, icon, tab_closable) = (tab.label.clone(), tab.icon.clone(), tab.closable);
             let tab_a11y_id = a11y::id("tab", &format!("{}-tab-{i}", id));
             let tab_a11y_label = label.clone();
             let state_hover = state.clone();
@@ -1603,36 +1725,35 @@ impl RenderOnce for TabBar {
                 .when(is_dragged, |d| d.opacity(0.65))
                 .when(is_dragged, |d| d.border_1().border_color(selected_bg));
 
-            // 图标：box 14 @ paint-local (7,9)，用图标自身配色（Qt 直接 drawPixmap，
-            // 不做 SourceIn 着色——DCI folder 是彩色图标）。
+            // 内容几何：图标盒与文本区（默认复用 DTK 原版：图标贴左、文本
+            // 在剩余区域居中；`icon_inline` 时两者作为整体居中）。
+            let geo = tab_content_geometry(pw_, ph_, tab.icon_size, text_widths[i], tab.inline);
+            // 图标：用图标自身配色（Qt 直接 drawPixmap，不做 SourceIn 着色
+            // ——DCI folder 是彩色图标）。
             if let Some(icon) = icon {
                 el = el.child(
                     div()
                         .absolute()
-                        .left(px(TAB_ICON_LEFT as f32))
-                        .top(px(TAB_ICON_TOP as f32))
-                        .child(icon.size(px(TAB_ICON_SIZE as f32))),
+                        .left(px(geo.icon_left as f32))
+                        .top(px(geo.icon_top as f32))
+                        .child(icon.size(px(geo.icon_size as f32))),
                 );
             }
 
-            // 文本：居中于 [8(+图标 14+4), 宽−7)——DTabBar 把 rightButtonSize 清空，
-            // 关闭钮不占文本区；左右不对称复刻 drawItemText 的 +1px 位移。
-            let text_left = TAB_TEXT_LEFT
-                + if tab_data[i].1.is_some() {
-                    TAB_ICON_SIZE + TAB_ICON_LABEL_GAP
-                } else {
-                    0.0
-                };
+            // 文本：DTabBar 把 rightButtonSize 清空，关闭钮不占文本区；左右
+            // 不对称复刻 drawItemText 的 +1px 位移。
+            let text_left = geo.text_left;
             el = el.child(
                 div()
                     .absolute()
                     .left(px(text_left as f32))
-                    .right(px(TAB_TEXT_RIGHT as f32))
+                    .right(px(geo.text_right as f32))
                     .top(px(0.))
                     .bottom(px(0.))
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .when(geo.text_centered, |d| d.justify_center())
+                    .when(!geo.text_centered, |d| d.justify_start())
                     .overflow_hidden()
                     .text_size(px(TAB_FONT_SIZE as f32))
                     .text_color(if is_sel { selected_text } else { text_color })
@@ -1647,7 +1768,12 @@ impl RenderOnce for TabBar {
             if is_sel && closable && tab_closable {
                 let tw = text_widths[i];
                 if tw > 0.0 {
-                    let text_x = text_left + (pw_ - TAB_TEXT_RIGHT - text_left - tw) / 2.0;
+                    let text_x = if geo.text_centered {
+                        text_left + (pw_ - TAB_TEXT_RIGHT - text_left - tw) / 2.0
+                    } else {
+                        // 内联布局：文本紧跟图标左对齐，起点即文本区左边。
+                        text_left
+                    };
                     let tr_right = pw_ - 8.0;
                     let stop = (tr_right - TAB_CLOSE_SIZE - text_x - 5.0) / tw;
                     let inked_right = text_x + tw - 1.0;
@@ -2253,7 +2379,15 @@ impl TabBar {
                 s.fluent_pressed,
                 s.tabs
                     .iter()
-                    .map(|t| (t.label.clone(), t.icon.clone()))
+                    .map(|t| {
+                        (
+                            t.label.clone(),
+                            t.icon.clone(),
+                            t.icon
+                                .as_ref()
+                                .map(|_| t.icon_size.unwrap_or(TAB_ICON_SIZE)),
+                        )
+                    })
                     .collect::<Vec<_>>(),
             )
         };
@@ -2635,7 +2769,7 @@ impl TabBar {
             let item = rects[i];
             let is_sel = selected == Some(i);
             let is_hover = hovered == Some(i);
-            let (label, icon) = tab_data[i].clone();
+            let (label, icon, icon_size) = tab_data[i].clone();
             let text_color = if is_sel || is_hover {
                 c.ink_primary
             } else {
@@ -2716,7 +2850,7 @@ impl TabBar {
                     .gap(px(6.))
                     .min_w_0()
                     .overflow_hidden()
-                    .children(icon.map(|ic| ic.size(px(TAB_ICON_SIZE as f32))))
+                    .children(icon.map(|ic| ic.size(px(icon_size.unwrap_or(TAB_ICON_SIZE) as f32))))
                     .child(
                         div()
                             .min_w_0()
@@ -2827,6 +2961,64 @@ mod tests {
         // 全局 closable 关闭时，per-tab 标志不能让关闭钮出现。
         assert!(!tab_close_visible(false, true, true));
         assert!(tab_close_visible(true, true, true));
+    }
+
+    #[test]
+    fn tab_item_icon_size_and_inline_defaults() {
+        let item = TabItem::new("a");
+        assert_eq!(item.icon_size, None);
+        assert!(!item.icon_inline);
+        let item = item.icon_size(18.0).icon_inline(true);
+        assert_eq!(item.icon_size, Some(18.0));
+        assert!(item.icon_inline);
+        // 负值钳到 0，避免布局出现负宽。
+        assert_eq!(TabItem::new("a").icon_size(-4.0).icon_size, Some(0.0));
+    }
+
+    #[test]
+    fn tab_width_with_icon_size_override() {
+        // 默认 14：与 icon=true 完全一致（"AB" 21 → 105）。
+        assert_eq!(
+            tab_width_for_icon(SizeMode::Normal, 21.0, true, Some(TAB_ICON_SIZE)),
+            105.0
+        );
+        // 18px 图标：增量 18+10 = 28 → 109；无图标不加增量。
+        assert_eq!(
+            tab_width_for_icon(SizeMode::Normal, 21.0, true, Some(18.0)),
+            109.0
+        );
+        assert_eq!(tab_width_for_icon(SizeMode::Normal, 21.0, true, None), 81.0);
+    }
+
+    #[test]
+    fn tab_content_geometry_default_matches_dtk_oracle() {
+        // 无图标：文本区 [8, 宽−7)，居中。
+        let g = tab_content_geometry(100.0, 34.0, None, 40.0, false);
+        assert_eq!(g.text_left, 8.0);
+        assert_eq!(g.text_right, 7.0);
+        assert!(g.text_centered);
+        // 默认 14px 图标 @ (7,9)，文本区左移到 8+14+4 = 26。
+        let g = tab_content_geometry(100.0, 34.0, Some(14.0), 40.0, false);
+        assert_eq!((g.icon_left, g.icon_top, g.icon_size), (7.0, 9.0, 14.0));
+        assert_eq!(g.text_left, 26.0);
+        assert_eq!(g.text_right, 7.0);
+        assert!(g.text_centered);
+    }
+
+    #[test]
+    fn tab_content_geometry_inline_centers_group() {
+        // 18px 图标 + 4 间距 + 40 文本 = 62 内容宽；100 宽标签 → 左右各 19。
+        let g = tab_content_geometry(100.0, 34.0, Some(18.0), 40.0, true);
+        assert_eq!(g.icon_left, 19.0);
+        assert_eq!(g.icon_top, 7.0);
+        assert_eq!(g.text_left, 19.0 + 18.0 + 4.0);
+        assert_eq!(g.text_right, 19.0);
+        assert!(!g.text_centered);
+        // 文本过长：整体仍从 TAB_ICON_LEFT 开始，右侧留给省略号。
+        let g = tab_content_geometry(100.0, 34.0, Some(18.0), 200.0, true);
+        assert_eq!(g.icon_left, TAB_ICON_LEFT);
+        assert_eq!(g.text_left, TAB_ICON_LEFT + 18.0 + TAB_ICON_LABEL_GAP);
+        assert_eq!(g.text_right, TAB_ICON_LEFT);
     }
 
     #[test]
