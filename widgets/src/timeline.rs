@@ -1286,7 +1286,7 @@ impl RenderOnce for Timeline {
         };
         let anim_enabled = st.animation_enabled;
         let pulse_p = if !self.disabled { st.pulse_progress() } else { None };
-        drop(st);
+        let _ = st;
 
         let group = if self.disabled {
             ColorGroup::Disabled
