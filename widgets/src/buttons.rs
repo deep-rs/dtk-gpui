@@ -566,6 +566,11 @@ impl RenderOnce for IconButton {
                 div()
                     .id(child_id(&id, "icon-bg"))
                     .size(px(bg_size as f32))
+                    // 图标居中于面板：内圈固定 bg_size，图标通常更小（30 对 16），
+                    // 不显式居中会落在内圈左上角，整体看上去偏左上。
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .when(circle, |d| d.rounded_full())
                     .when(!circle && !flat, |d| d.rounded(frame_radius(cx)))
                     .when(self.disabled, |d| d.bg(disabled_bg.to_hsla()))
