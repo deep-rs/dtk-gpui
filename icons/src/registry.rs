@@ -54,7 +54,7 @@ fn registry() -> &'static RwLock<Registry> {
 /// 系统图标主题是否可用：仅 Linux 且检测到 DSG DCI / bloom XDG 目录。
 ///
 /// bloom 是 UOS/deepin 的图标主题（由 `deepin-icon-theme` 等包安装）；
-/// 其他发行版没有这些目录，系统链自动落到内嵌 Lucide 集。
+/// 其他发行版没有这些目录，系统链自动落到内嵌 Aurora Line 集。
 fn system_theme_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {

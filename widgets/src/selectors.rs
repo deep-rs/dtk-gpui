@@ -59,6 +59,9 @@ use crate::a11y::{self, A11yExt as _};
 use crate::buttons::child_id;
 use crate::flags::{read_flag, set_flag};
 use crate::floating::{floating_border_color, floating_box_shadow};
+use crate::moments::{
+    SelectionBurstState, selection_burst_layer, track_bloom_canvas,
+};
 use crate::motion::spring_standard;
 use crate::tabbar::measure_text_width;
 
@@ -570,6 +573,26 @@ impl RenderOnce for SwitchButton {
             .clone()
             .unwrap_or_else(|| a11y::label(a11y::KEY_SWITCH));
 
+        // M14：切换时轨道上的墨晕（ui-moments Ink Switch 语义）；静态不绘制。
+        let bloom_state = window.use_keyed_state(
+            child_id(&self.id, "switch-bloom"),
+            cx,
+            |_, _| SelectionBurstState::new(checked),
+        );
+        {
+            let animate = crate::motion::enabled(cx) && !disabled;
+            bloom_state.update(cx, |s, cx| s.observe_change(checked, animate, cx));
+        }
+        let bloom_layer = bloom_state.read(cx).progress().map(|t| {
+            track_bloom_canvas(
+                t,
+                gw as f32,
+                gh as f32,
+                radius as f32,
+                p.highlight().to_hsla(),
+            )
+        });
+
         let mut root = div()
             .id(self.id.clone())
             .a11y_role(a11y::Role::Switch)
@@ -596,8 +619,19 @@ impl RenderOnce for SwitchButton {
                     .h(px(gh as f32))
                     .rounded(px(radius as f32))
                     .bg(groove_color.to_hsla()),
-            )
-            .child(thumb_spring);
+            );
+        if let Some(layer) = bloom_layer {
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(SWITCH_FOCUS_RESERVE as f32))
+                    .top(px(SWITCH_FOCUS_RESERVE as f32))
+                    .w(px(gw as f32))
+                    .h(px(gh as f32))
+                    .child(layer),
+            );
+        }
+        root = root.child(thumb_spring);
 
         if !disabled {
             let hover_state = drag_state.clone();
@@ -971,7 +1005,7 @@ fn checkbox_checked_overlay(
 }
 
 impl RenderOnce for CheckBox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dark = cx.dtk_is_dark();
         let p = cx.dtk_palette().clone();
         let checked = self.state == TriState::Checked;
@@ -979,8 +1013,20 @@ impl RenderOnce for CheckBox {
         let disabled = self.disabled;
         let check_target = if checked { 1.0 } else { 0.0 };
 
+        // M14：勾选跃迁时指示器外扩光环 + 四向星点（ui-moments 爆发语义）。
+        let burst_state = window.use_keyed_state(
+            child_id(&self.id, "check-burst"),
+            cx,
+            |_, _| SelectionBurstState::new(checked),
+        );
+        {
+            let animate = crate::motion::enabled(cx) && !disabled;
+            burst_state.update(cx, |s, cx| s.observe(checked, animate, cx));
+        }
+        let burst_progress = burst_state.read(cx).progress();
+
         let overlay_palette = p.clone();
-        let indicator = div()
+        let mut indicator = div()
             .relative()
             .size(px(CHECKBOX_CHECKED_SIZE as f32))
             .child(checkbox_plain_indicator(&p, dark, disabled, partial))
@@ -998,6 +1044,12 @@ impl RenderOnce for CheckBox {
                     )
                 },
             ));
+        if let Some(progress) = burst_progress {
+            indicator = indicator.child(selection_burst_layer(
+                progress,
+                slider_accent(&p, disabled).to_hsla(),
+            ));
+        }
 
         let text_color = role_color(&p, disabled, Role::WindowText);
         let toggled = match self.state {
@@ -1180,12 +1232,24 @@ fn radio_inner_hole(dark: bool, r: f64) -> impl IntoElement {
 }
 
 impl RenderOnce for RadioButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dark = cx.dtk_is_dark();
         let p = cx.dtk_palette().clone();
         let disabled = self.disabled;
         let checked = self.checked;
         let text_color = role_color(&p, disabled, Role::WindowText);
+
+        // M14：选中跃迁时指示器外扩光环 + 四向星点。
+        let burst_state = window.use_keyed_state(
+            child_id(&self.id, "radio-burst"),
+            cx,
+            |_, _| SelectionBurstState::new(checked),
+        );
+        {
+            let animate = crate::motion::enabled(cx) && !disabled;
+            burst_state.update(cx, |s, cx| s.observe(checked, animate, cx));
+        }
+        let burst_progress = burst_state.read(cx).progress();
 
         // T39：内圆半径目标 = Fluent radioButtonInnerRadius 状态表（悬停/按下跟踪
         // 走元素键控布尔，事件回调写 flags + refresh）。
@@ -1197,7 +1261,7 @@ impl RenderOnce for RadioButton {
             pressed,
             RADIO_INDICATOR_SIZE / 2.0,
         );
-        let indicator = div()
+        let mut indicator = div()
             .relative()
             .size(px(RADIO_INDICATOR_SIZE as f32))
             .child(if checked {
@@ -1217,6 +1281,12 @@ impl RenderOnce for RadioButton {
                     el.child(radio_inner_hole(dark, r as f64))
                 },
             ));
+        if let Some(progress) = burst_progress {
+            indicator = indicator.child(selection_burst_layer(
+                progress,
+                slider_accent(&p, disabled).to_hsla(),
+            ));
+        }
 
         let a11y_id = a11y::id("radio", &self.id.to_string());
         let label = self.label.clone();

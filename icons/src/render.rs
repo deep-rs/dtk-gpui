@@ -363,7 +363,7 @@ pub fn rasterize_svg(
 }
 
 /// 换色总入口：优先替换 DTK ColorScheme style；否则替换 `currentColor`
-/// （Lucide 等 stroke 图标的着色约定）。两者都没有时返回 `None`（保持原文件）。
+/// （线性 stroke 图标的着色约定）。两者都没有时返回 `None`（保持原文件）。
 fn apply_color_scheme(bytes: &[u8], text: &DtkColor, highlight: &DtkColor) -> Option<Vec<u8>> {
     if let Some(patched) = replace_color_scheme(bytes, text, highlight) {
         return Some(patched);

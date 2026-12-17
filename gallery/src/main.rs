@@ -64,6 +64,8 @@ struct Cli {
     smoke: bool,
     /// Linux 系统图标链开关（其他平台 set_system_icons(true) 是 no-op + warn）。
     system_icons: bool,
+    /// 关闭全部 UI 动效（等价标题栏菜单「动效」取消勾选；静态终态渲染）。
+    no_motion: bool,
 }
 
 fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, String> {
@@ -92,9 +94,10 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, String> {
             "--locale" => c.locale = Some(it.next().ok_or("--locale 需要语言参数")?),
             "--smoke" => c.smoke = true,
             "--system-icons" => c.system_icons = true,
+            "--no-motion" => c.no_motion = true,
             other => {
                 return Err(format!(
-                    "未知参数 {other}（--page <Name> / --dark / --system / --compact / --scale <dpr> / --locale <l> / --system-icons / --smoke / --screenshot <path>）"
+                    "未知参数 {other}（--page <Name> / --dark / --system / --compact / --scale <dpr> / --locale <l> / --system-icons / --no-motion / --smoke / --screenshot <path>）"
                 ))
             }
         }
@@ -120,6 +123,7 @@ fn main() {
         locale,
         smoke,
         system_icons,
+        no_motion,
     } = cli;
     if screenshot.is_some() {
         SCREENSHOT_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -168,7 +172,10 @@ fn main() {
             gpui_kit::init(cx);
             // M13：截图模式冻结动效最终态（with_animation / with_spring 直接渲染
             // 终态），保证回归截图逐像素可复现；交互模式保持动效。
-            if SCREENSHOT_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+            if no_motion {
+                widgets::motion::set_enabled(false);
+                cx.set_reduce_motion(true);
+            } else if SCREENSHOT_MODE.load(std::sync::atomic::Ordering::Relaxed) {
                 cx.set_reduce_motion(true);
             }
             DtkTheme::init_with_size_mode(cx, color_type, size_mode);

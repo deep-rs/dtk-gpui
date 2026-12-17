@@ -745,7 +745,7 @@ impl DtkIcon {
         cx: &App,
     ) -> AnyElement {
 
-        // 内嵌 SVG（Lucide, stroke=currentColor）默认按 DTK 窗口前景色着色：
+        // 内嵌 SVG（Aurora Line, stroke=currentColor）默认按 DTK 窗口前景色着色：
         // 单套资产在亮/暗主题下各得一档颜色（不自带 fill，避免「亮底看不见」）。
         // 系统 XDG SVG 仍遵循 DTK followColorScheme=false：缺省原样渲染，
         // 只有显式 `.color()` 时才替换（ColorScheme style 或 currentColor）。
@@ -1002,7 +1002,7 @@ mod tests {
 
         let r = ResolvedIcon::resolve("search", "bloom", 16).expect("search 必须可解析");
         assert!(matches!(r, ResolvedIcon::Svg { .. }));
-        // 系统链关闭时 "folder" 命中内嵌 Lucide SVG。
+        // 系统链关闭时 "folder" 命中内嵌 Aurora Line SVG。
         let r = ResolvedIcon::resolve("folder", "bloom", 16).unwrap();
         let ResolvedIcon::Svg { path, .. } = &r else {
             panic!("folder 应命中内嵌 SVG");

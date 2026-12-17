@@ -4,11 +4,11 @@ use crate::prelude::*;
 use crate::app::Gallery;
 use crate::assets::{load_scaled_picture};
 
-/// collections 的 DRubberBand 示例图片（1140×786，显示 550×356）。
+/// DRubberBand 示例图片（1140×786，显示 550×356）。
 ///
-/// 与 collections `rubberbandexample.cpp` 一致：`setFixedSize(550, 356)` +
-/// `ScaledContents`。注意图片里的蓝色矩形框是文件管理器截图自带的，
-/// 不是 QRubberBand 控件（控件只在实际拖拽时出现）。
+/// 本仓自绘的 Aurora Files 插画（对应 collections `rubberbandexample.cpp` 的
+/// `setFixedSize(550, 356)` + `ScaledContents`）。图片里的蓝色矩形框是插画
+/// 自带的，不是 QRubberBand 控件（控件只在实际拖拽时出现）。
 fn drubberband_picture() -> Arc<gpui_kit::RenderImage> {
     use std::sync::OnceLock;
     static IMAGE: OnceLock<Arc<gpui_kit::RenderImage>> = OnceLock::new();

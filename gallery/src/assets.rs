@@ -2,8 +2,9 @@
 
 use crate::prelude::*;
 
-/// collections 的 DSlider 两张静态示例图（`setFixedSize(550×426/550×350)` +
-/// `ScaledContents`；源图 @2x 由 `load_scaled_picture` 预缩放）。
+/// Aurora 原创演示图（重构自 collections 的 DSlider 两张静态示例，保留
+/// `setFixedSize(550×426/550×350)` + `ScaledContents` 接口；源图 @2x 由
+/// `load_scaled_picture` 预缩放）。
 pub(crate) fn dslider_picture(index: usize) -> Arc<gpui_kit::RenderImage> {
     use std::sync::OnceLock;
     static IMAGES: OnceLock<[Arc<gpui_kit::RenderImage>; 2]> = OnceLock::new();
@@ -14,13 +15,13 @@ pub(crate) fn dslider_picture(index: usize) -> Arc<gpui_kit::RenderImage> {
                     include_bytes!("../assets/dslider-1.png"),
                     550.0,
                     426.0,
-                    "collections DSlider_1 图片",
+                    "Aurora DSlider_1 图片",
                 ),
                 load_scaled_picture(
                     include_bytes!("../assets/dslider-2.png"),
                     550.0,
                     350.0,
-                    "collections DSlider_2 图片",
+                    "Aurora DSlider_2 图片",
                 ),
             ]
         })

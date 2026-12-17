@@ -48,6 +48,8 @@ pub(crate) struct Gallery {
     /// Window 演示页菜单的展开子菜单（演示状态，与壳层分开）。
     pub(crate) win_submenu: Option<usize>,
     pub(crate) theme_mode: ThemeMode,
+    /// 全局 UI 动效开关（标题栏菜单「动效」/ Moments 页开关；同步 widgets::motion）。
+    pub(crate) motion_enabled: bool,
     // 输入族状态（T11；窗口级保留实体）
     pub(crate) line_state: gpui_kit::Entity<InputState>,
     pub(crate) underline_state: gpui_kit::Entity<InputState>,
@@ -1076,6 +1078,7 @@ impl Gallery {
             menu_submenu: None,
             win_submenu: None,
             theme_mode,
+            motion_enabled: widgets::motion::is_enabled(),
             line_state: mk_input("普通输入", window, cx),
             underline_state: mk_input("下划线输入", window, cx),
             password_state,
@@ -1509,6 +1512,14 @@ impl Gallery {
         let color = mode.color_type();
         self.dark = matches!(color, ColorType::Dark);
         DtkTheme::set_color_type(cx, color);
+        cx.notify();
+    }
+
+    /// 设置全局 UI 动效开关：同步库级开关 + gpui 的 reduce_motion（既有控件
+    /// 的 with_animation / with_spring 一并冻结/恢复），并刷新窗口。
+    pub(crate) fn set_motion_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.motion_enabled = on;
+        widgets::motion::set_enabled_global(cx, on);
         cx.notify();
     }
 

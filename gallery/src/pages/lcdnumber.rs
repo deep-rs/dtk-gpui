@@ -4,8 +4,8 @@ use crate::prelude::*;
 use crate::lcd_raster;
 use crate::assets::{ui_scale, load_scaled_picture};
 
-/// collections 的 DLCDNumber 示例图片（1136×888 @2x，显示 568×444；
-/// `setScaledContents` → `ObjectFit::Fill`）。内容是「日期和时间」设置页。
+/// DLCDNumber 示例图片（1136×888 @2x，显示 568×444；`setScaledContents` →
+/// `ObjectFit::Fill`）。本仓自绘的 Aurora「时间和日期」设置页插画。
 fn dlcdnumber_picture() -> Arc<gpui_kit::RenderImage> {
     use std::sync::OnceLock;
     static IMAGE: OnceLock<Arc<gpui_kit::RenderImage>> = OnceLock::new();

@@ -16,7 +16,7 @@ pub use registry::{register_icon, set_system_icons, system_icons_enabled, unregi
 pub use render::DciIconPalette;
 
 // ---------------------------------------------------------------------------
-// 内嵌资产包（T10）：清单由 scripts/inventory-icons.sh 审计生成，
+// 内嵌资产包（T10）：清单由 Aurora Line 图标集维护（历史审计脚本见 scripts/inventory-icons.sh），
 // build.rs 构建期校验 sha256 并生成内嵌表；运行期零解析。
 // ---------------------------------------------------------------------------
 
@@ -113,6 +113,38 @@ mod tests {
                 "{}: 栅格化结果全透明",
                 asset.name
             );
+        }
+    }
+
+    /// 小尺寸可读性冒烟：16/24/32px 栅格化后都必须有足够的有效墨迹像素
+    /// （防止内符号过细在 16px 糊掉或整体为空；v2 图标集收紧 16px 细节后的门禁）。
+    #[test]
+    fn bundled_svgs_readable_at_small_sizes() {
+        let fg = theme::DtkColor::from_rgba8(0, 0, 0, 255);
+        let hl = theme::DtkColor::from_rgba8(0, 0, 0, 255);
+        for asset in bundled_icons()
+            .iter()
+            .filter(|a| a.format == IconFormat::Svg)
+        {
+            for size in [16u32, 24, 32] {
+                let frame = crate::render::rasterize_svg(asset.bytes, Some((&fg, &hl)), size)
+                    .unwrap_or_else(|| panic!("{}: {size}px 栅格化失败", asset.name));
+                let ink = frame
+                    .buffer()
+                    .pixels()
+                    .filter(|p| p.0[3] > 24)
+                    .count();
+                let min_ink = match size {
+                    16 => 12, // 16px 下至少 12 个可见覆盖像素（单线 icon 约 10–20）
+                    24 => 20,
+                    _ => 40,
+                };
+                assert!(
+                    ink >= min_ink,
+                    "{}: {size}px 墨迹像素 {ink} < {min_ink}（图标过淡或细节丢失）",
+                    asset.name
+                );
+            }
         }
     }
 

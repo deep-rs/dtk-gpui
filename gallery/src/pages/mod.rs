@@ -20,6 +20,7 @@ pub(crate) mod lcdnumber;
 pub(crate) mod listview;
 pub(crate) mod menu;
 pub(crate) mod message;
+pub(crate) mod moments;
 pub(crate) mod progress;
 pub(crate) mod rubberband;
 pub(crate) mod scrollbar;
@@ -72,6 +73,7 @@ pub(crate) use lcdnumber::build_lcdnumber_page;
 pub(crate) use listview::build_listview_page;
 pub(crate) use menu::build_menu_page;
 pub(crate) use message::build_message_page;
+pub(crate) use moments::build_moments_page;
 pub(crate) use progress::build_progress_page;
 pub(crate) use rubberband::build_rubberband_page;
 pub(crate) use scrollbar::build_scrollbar_page;
@@ -175,11 +177,11 @@ pub(crate) const PAGES: [&str; 16] = [
 /// 编辑族、文件对话框、尺寸模式、webview 演示、表盘、分隔条、工具条、路径条
 /// （不属于 Qt collections 的 16 页回归范围；WebView 页 feature 门控，无
 /// feature 时灰置）。
-pub(crate) const EXTRA_PAGES: [&str; 33] = [
+pub(crate) const EXTRA_PAGES: [&str; 34] = [
     "Icons", "Tree", "TabBar", "Message", "Drawer", "Effects", "Edits", "FileDialog", "SizeMode",
     "WebView", "Dial", "Splitter", "ToolBar", "Table", "Calendar", "Expander", "Breadcrumb", "Navigation",
     "Stack", "TabWidget", "Range", "ColorPicker", "TeachingTip", "Tour", "AudioMeter", "InfoBar",
-    "Carousel", "TimerDial", "Timeline", "Spectrum", "RadialGauge", "Lyrics", "Dock",
+    "Carousel", "TimerDial", "Timeline", "Spectrum", "RadialGauge", "Lyrics", "Dock", "Moments",
 ];
 
 /// AudioMeter 页在全表中的序号（EXTRA 第 25 项）。
@@ -208,6 +210,9 @@ pub(crate) const LYRICS_PAGE: usize = PAGES.len() + 31;
 
 /// Dock 页在全表中的序号（EXTRA 第 33 项）。
 pub(crate) const DOCK_PAGE: usize = PAGES.len() + 32;
+
+/// Moments 页在全表中的序号（EXTRA 第 34 项）。
+pub(crate) const MOMENTS_PAGE: usize = PAGES.len() + 33;
 
 /// WebView 演示页在全表中的序号（EXTRA 第 10 项）。
 pub(crate) const WEBVIEW_PAGE: usize = PAGES.len() + 9;

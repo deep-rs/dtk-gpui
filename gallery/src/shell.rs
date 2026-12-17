@@ -26,13 +26,15 @@ fn t35_weight() -> gpui_kit::FontWeight {
 const ACTION_LIGHT: usize = 10;
 const ACTION_DARK: usize = 11;
 const ACTION_SYSTEM: usize = 12;
+const ACTION_MOTION: usize = 13;
 const ACTION_ABOUT: usize = 20;
 const ACTION_QUIT: usize = 21;
 /// 「主题」在顶级菜单中的下标（唯一带子菜单的项）。
 const SUBMENU_THEME: usize = 0;
 
-/// 标题栏菜单（DTK 应用惯例）：主题 >（浅色 / 深色 / ✓跟随系统）、关于、退出。
-fn shell_menu_items(mode: ThemeMode) -> Vec<TitlebarMenuItem> {
+/// 标题栏菜单（DTK 应用惯例）：主题 >（浅色 / 深色 / ✓跟随系统）、
+/// ✓动效、关于、退出。
+fn shell_menu_items(mode: ThemeMode, motion_enabled: bool) -> Vec<TitlebarMenuItem> {
     vec![
         TitlebarMenuItem::new("主题").children(vec![
             TitlebarMenuItem::new("浅色")
@@ -45,6 +47,9 @@ fn shell_menu_items(mode: ThemeMode) -> Vec<TitlebarMenuItem> {
                 .action(ACTION_SYSTEM)
                 .checked(mode == ThemeMode::System),
         ]),
+        TitlebarMenuItem::new("动效")
+            .action(ACTION_MOTION)
+            .checked(motion_enabled),
         TitlebarMenuItem::new("关于")
             .separator_before()
             .action(ACTION_ABOUT),
@@ -184,7 +189,7 @@ impl Render for Gallery {
                         let id: gpui_kit::ElementId = "gallery-titlebar-menu".into();
                         widgets::TitlebarMenu::reset_hover_flags(
                             &id,
-                            &shell_menu_items(g.theme_mode),
+                            &shell_menu_items(g.theme_mode, g.motion_enabled),
                             cx,
                         );
                     }
@@ -212,7 +217,7 @@ impl Render for Gallery {
 
         // ---- 标题栏菜单：主题 >（浅色/深色/跟随系统）/ 关于 / 退出
         if self.menu_open {
-            let items = shell_menu_items(self.theme_mode);
+            let items = shell_menu_items(self.theme_mode, self.motion_enabled);
             // TitlebarMenu 自己量宽；锚点 = 菜单钮左下角（右区宽 − 菜单宽）。
             let menu_width = widgets::menu_width_for_items_for(
                 size_mode,
@@ -305,6 +310,10 @@ impl Render for Gallery {
                                                 }
                                                 ACTION_SYSTEM => {
                                                     g.apply_theme_mode(ThemeMode::System, cx)
+                                                }
+                                                ACTION_MOTION => {
+                                                    let on = !g.motion_enabled;
+                                                    g.set_motion_enabled(on, cx);
                                                 }
                                                 ACTION_ABOUT => {
                                                     g.about_modal = true;
@@ -463,6 +472,8 @@ fn build_page(
         pages::build_lyrics_page(g, p)
     } else if sel == pages::DOCK_PAGE {
         pages::build_dock_page(g, p)
+    } else if sel == pages::MOMENTS_PAGE {
+        pages::build_moments_page(g, window, cx, p)
     } else {
         build_placeholder_page(sel, p)
     }

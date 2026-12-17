@@ -14,7 +14,7 @@ fn dcalendarwidget_picture() -> Arc<gpui_kit::RenderImage> {
                 include_bytes!("../../assets/dcalendarwidget.png"),
                 550.0,
                 406.0,
-                "collections DCalendarWidget 图片",
+                "Aurora DCalendarWidget 图片",
             )
         })
         .clone()

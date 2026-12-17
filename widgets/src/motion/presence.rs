@@ -128,7 +128,7 @@ impl RenderOnce for Presence {
             PresenceState::new(self.visible)
         });
 
-        let reduce = cx.reduce_motion();
+        let reduce = !super::enabled(cx);
         let exit_ms = presence_exit_ms();
         let mut deadline = None;
         state.update(cx, |state, cx| {
@@ -175,6 +175,11 @@ impl RenderOnce for Presence {
             .content
             .take()
             .expect("Presence 内容只应在渲染时取一次");
+        if reduce {
+            // 全局开关关闭或 reduce_motion：不挂 spring，直接渲染终态。
+            return div().child(content).into_any_element();
+        }
+
         let target = if visible { 1.0 } else { 0.0 };
         let spring = SpringAnimation::new(spring_standard())
             .to(target)

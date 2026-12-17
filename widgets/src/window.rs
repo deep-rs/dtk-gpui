@@ -512,8 +512,8 @@ pub fn menu_box_shadow() -> BoxShadow {
 // 窗口字形（DCI window_* 内嵌图层）
 // ---------------------------------------------------------------------------
 
-/// 标题栏/窗口按钮字形（dtkwidget `assets/icons/bloom/window_*.dci` 的
-/// light 图层；dark 在 DCI 中是 symlink 到 light，着色由调色板完成）。
+/// 标题栏/窗口按钮字形（本仓自绘 150×150 alpha mask；沿用 dtkwidget
+/// bloom `window_*` 的语义名与墨迹尺寸，着色由调色板完成）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WindowGlyph {
     Close,
@@ -2597,14 +2597,14 @@ mod tests {
         assert_eq!(bbox(&menu), (19, 20, 30, 30));
         let close = resize_area(&decode_glyph(WindowGlyph::Close).unwrap(), 50, 50);
         assert_eq!(bbox(&close), (20, 20, 29, 29));
-        // golden 合成值：关闭钮 X 角点 (20,20) 166 → α≈0.50（斜线 AA）；菜单顶行
-        // 两端 82 → α≈0.97（横条满覆盖，仅端点 1px 半覆盖）
+        // Aurora 自绘字形（圆帽 4.4px / 4px）：关闭钮 X 圆帽角点 3×3 面积平均
+        // α≈0.745；菜单顶行右端圆帽 α≈0.886（横条核心满覆盖）。
         let corner = close.get_pixel(20, 20).0[3] as f64 / 255.0;
-        assert!((corner - 0.50).abs() < 0.03, "corner alpha {corner}");
+        assert!((corner - 0.745).abs() < 0.03, "corner alpha {corner}");
         let core = menu.get_pixel(25, 25).0[3] as f64 / 255.0;
         assert!(core > 0.95, "core alpha {core}");
         let end = menu.get_pixel(19, 20).0[3] as f64 / 255.0;
-        assert!((end - 0.97).abs() < 0.03, "end alpha {end}");
+        assert!((end - 0.886).abs() < 0.03, "end alpha {end}");
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //! 时长/弹簧参数是 DTK 观感的近似值（120/180/240ms；临界阻尼、无过冲），
 //! 不作为逐像素 oracle 的一部分。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui_kit::{App, SpringConfig, SpringState};
@@ -49,7 +50,7 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 ///
 /// 只给不经过 gpui 动画层的纯逻辑分支使用；动画元素本身由 gpui 处理。
 pub fn effective_ms(ms: u64, cx: &App) -> u64 {
-    if cx.reduce_motion() { 0 } else { ms }
+    if enabled(cx) { ms } else { 0 }
 }
 
 /// 标准弹簧：临界阻尼（阻尼比 = 1，无过冲），适合透明度/位移/尺寸。
@@ -89,6 +90,50 @@ pub fn presence_exit_ms() -> u64 {
 /// 时长毫秒 → `Duration`（0 也合法：无动画）。
 pub fn ms(ms: u64) -> Duration {
     Duration::from_millis(ms)
+}
+
+// ---------------------------------------------------------------------------
+// 全局动效开关（M14：ui-moments 风格互动动效）
+// ---------------------------------------------------------------------------
+
+/// 进程级 UI 动效开关（默认开启）。
+///
+/// 与系统级 `App::reduce_motion()`（无障碍「减少动态」）是两个独立来源，
+/// 对外统一用 [`enabled`] 判断：只有全局开关打开且系统未要求减少动态时，
+/// 动效才播放。gallery 标题栏菜单「动效」同时改写本开关与
+/// `App::set_reduce_motion`，因此既有控件的 `with_animation` / `with_spring`
+/// 也会一起关闭。
+static MOTION_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// 设置全局动效开关；返回旧值。
+pub fn set_enabled(enabled: bool) -> bool {
+    MOTION_ENABLED.swap(enabled, Ordering::Relaxed)
+}
+
+/// 读取全局动效开关（不检查 `App::reduce_motion`）。
+pub fn is_enabled() -> bool {
+    MOTION_ENABLED.load(Ordering::Relaxed)
+}
+
+/// 翻转全局动效开关，返回新值。
+pub fn toggle_enabled() -> bool {
+    !MOTION_ENABLED.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// 一键设置全局 UI 动效开关：同时改写库级开关与 `App::set_reduce_motion()`。
+///
+/// 推荐宿主应用用这一个入口——库内自研互动动效检查 [`enabled`]，既有基于
+/// gpui `with_animation` / `with_spring` 的控件则随 `reduce_motion` 一起
+/// 冻结/恢复；`set_enabled` 单独调用只影响自研动效与 `effective_ms`。
+pub fn set_enabled_global(cx: &mut App, enabled: bool) -> bool {
+    let prev = set_enabled(enabled);
+    cx.set_reduce_motion(!enabled);
+    prev
+}
+
+/// 当前是否允许 UI 动效：全局开关开启且 `reduce_motion` 为假。
+pub fn enabled(cx: &App) -> bool {
+    is_enabled() && !cx.reduce_motion()
 }
 
 #[cfg(test)]
@@ -145,6 +190,19 @@ mod tests {
         assert!(enter > 0 && enter <= 600, "进场收敛时长异常：{enter}ms");
         assert!(exit > 0 && exit <= 600, "退场收敛时长异常：{exit}ms");
         assert!(presence_exit_ms() >= exit);
+    }
+
+    #[test]
+    fn global_switch_roundtrip_and_restores_default() {
+        let old = set_enabled(false);
+        assert!(!is_enabled());
+        let previous = set_enabled(old);
+        assert!(!previous, "set_enabled 返回旧值");
+        assert_eq!(is_enabled(), old);
+        assert!(!toggle_enabled(), "toggle 返回新值");
+        // 恢复默认开启，避免影响其他测试。
+        set_enabled(true);
+        assert!(is_enabled());
     }
 
     #[test]

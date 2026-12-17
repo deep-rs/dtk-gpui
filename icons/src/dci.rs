@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_magic_and_version() {
-        // 内嵌集自 2026-12-03 起全部是 SVG（Lucide），不再提供真实
+        // 内嵌集全部是 Aurora Line 原创 SVG，不再提供真实
         // DCI 样本；这里用最小 8 字节 DCI 头做翻转实验（版本号在 offset 4）。
         let mut raw = [b'D', b'C', b'I', 0, 1, 0, 0, 0];
         assert_eq!(

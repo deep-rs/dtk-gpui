@@ -54,7 +54,35 @@ fn system_icon_samples_uncached() -> (Vec<String>, Vec<String>) {
     (dci, svg_names)
 }
 
-/// 图标矩阵页：DCI / XDG SVG / DCI palette 着色三组陈列。
+/// 内嵌 Aurora Line 图标栅格化（按 dark + 物理像素缓存；亮暗主题各一套）。
+fn embedded_icon_image(
+    name: &str,
+    bytes: &[u8],
+    size_px: u32,
+    dark: bool,
+    fg: theme::DtkColor,
+    hl: theme::DtkColor,
+) -> Option<Arc<gpui_kit::RenderImage>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(String, u32, bool), Option<Arc<gpui_kit::RenderImage>>>>> =
+        OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap();
+    let key = (name.to_string(), size_px, dark);
+    if let Some(hit) = guard.get(&key) {
+        return hit.clone();
+    }
+    let image = icons::render::rasterize_svg(bytes, Some((&fg, &hl)), size_px).map(|frame| {
+        Arc::new(gpui_kit::RenderImage::new(vec![
+            icons::render::to_gpui_frame(frame),
+        ]))
+    });
+    guard.insert(key, image.clone());
+    image
+}
+
+/// 图标矩阵页：系统 DCI / XDG SVG / DCI palette 着色 + 内嵌 Aurora Line 原创集。
 pub(crate) fn build_icons_page(p: &theme::Palette) -> gpui_kit::AnyElement {
     use gpui_kit::Styled;
     let (dci_names, svg_names) = system_icon_samples();
@@ -79,6 +107,32 @@ pub(crate) fn build_icons_page(p: &theme::Palette) -> gpui_kit::AnyElement {
                     .child(name),
             )
     };
+
+    let dark = p.color_type == ColorType::Dark;
+    let target_px = ((24.0 * crate::assets::ui_scale()).round() as u32).max(1);
+    let fg = p.text();
+    let hl = p.highlight();
+    let embedded_row = icons::bundled_icons()
+        .iter()
+        .map(|asset| {
+            let icon = match embedded_icon_image(
+                asset.name,
+                asset.bytes,
+                target_px,
+                dark,
+                fg,
+                hl,
+            ) {
+                Some(image) => gpui_kit::img(image)
+                    .w(px(24.))
+                    .h(px(24.))
+                    .into_any_element(),
+                None => gpui_kit::div().w(px(24.)).h(px(24.)).into_any_element(),
+            };
+            cell(asset.name.to_string(), icon, p)
+        })
+        .collect::<Vec<_>>();
+
 
     let dci_row = dci_names
         .into_iter()
@@ -177,8 +231,13 @@ pub(crate) fn build_icons_page(p: &theme::Palette) -> gpui_kit::AnyElement {
             gpui_kit::div()
                 .text_size(px(13.))
                 .text_color(p.text_tips().to_hsla())
-                .child("系统图标：DCI（dsg/bloom）+ XDG SVG 兜底 + DCI palette 4 角色着色。"),
+                .child("内嵌 Aurora Line 原创图标集（MIT，91 个）+ 系统图标：DCI（dsg/bloom）、XDG SVG 兜底与 palette 4 角色着色。"),
         )
+        .child(section(
+            "内嵌图标 Aurora Line（原创 24×24 线性集，currentColor 自动随主题着色）",
+            embedded_row,
+            p,
+        ))
         .child(section("DCI（dsg icons）", dci_row, p))
         .child(section(
             "DCI 符号图标（palette Foreground 自动绑 windowText，亮暗两态）",

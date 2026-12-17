@@ -4,9 +4,9 @@ use crate::prelude::*;
 use crate::app::Gallery;
 use crate::assets::{ui_scale, load_scaled_picture_smooth};
 
-/// collections 示例中 titlebar2 的背景图：550×70 从 (-10,-5) 铺在 530×50 的
-/// 标题栏后（dtkwidget examples/collections/images/example/background.png，
-/// 2x 资源，object-fit cover）。
+/// titlebar2 的背景图：550×70 从 (-10,-5) 铺在 530×50 的标题栏后。
+/// 本仓自绘的 1098×140 极光半透明渐变条（对应 collections 的 background.png
+/// 语义，object-fit cover）。
 fn movie_titlebar_background(dark: bool) -> Arc<gpui_kit::RenderImage> {
     use std::sync::OnceLock;
     static IMAGES: OnceLock<[Arc<gpui_kit::RenderImage>; 2]> = OnceLock::new();
@@ -71,8 +71,8 @@ fn xdg_theme_icon(name: &str, size: f64, dark: bool) -> gpui_kit::AnyElement {
     }
 }
 
-/// collections 的 titlebar2 图标 `movie-logo.svg`（`:/images/example/movie-logo.svg`，
-/// 130×131 蓝色圆 + 播放三角）。
+/// titlebar2 图标 `movie-logo.svg`（本仓自绘 130×131 Aurora 播放标识：
+/// 深空底 + 极光环 + 渐变播放三角）。
 fn movie_logo(size: f64) -> gpui_kit::AnyElement {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};

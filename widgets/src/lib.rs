@@ -41,6 +41,7 @@ pub mod listview;
 pub mod lyrics;
 pub mod menu;
 pub mod motion;
+pub mod moments;
 pub mod multiprogress;
 pub mod navigationview;
 pub mod platform_paths;
@@ -74,6 +75,17 @@ pub use a11y::A11yExt;
 pub use motion::{
     AnimatedNumber, Collapse, IndicatorRect, Presence, PresenceState, SelectionIndicator,
     collapse_height, format_number, format_percent, lerp_rect, rect_for_selected,
+};
+
+// 互动动效组件（M14，ui-moments 风格）：墨滴开关 / 点赞爆发 / 复制按钮 /
+// 长按确认 / 涟漪画板 / 潮汐进度；共享 motion 全局开关。
+pub use moments::{
+    CopyButton, HoldConfirm, InkSwitch, LikeBurst, RipplePad, TideProgress,
+};
+// 全局动效开关便捷导出（等价 widgets::motion::*）。
+pub use motion::{
+    enabled as motion_enabled, is_enabled as motion_switch_enabled,
+    set_enabled as set_motion_enabled, set_enabled_global as set_motion_enabled_global,
 };
 
 // ABOUT_*_TIP 已 deprecated（T19 key 化）；兼容期保留 re-export。

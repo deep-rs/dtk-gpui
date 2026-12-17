@@ -185,7 +185,7 @@ p.frame_border().to_hsla();
    DCI（`$XDG_DATA_HOME/dsg/icons` → `$DSG_DATA_DIRS/icons`）→ XDG 主题
    （bloom 等 SVG/Pixmap）。其他发行版没有 bloom，自动走内嵌集；
    可用 `set_system_icons(true/false)` 显式覆盖；
-3. **内嵌 builtin**：本 crate 携带的 Lucide（ISC）精选 SVG（91 个），
+3. **内嵌 builtin**：本 crate 携带的 Aurora Line 原创 SVG 图标集（MIT，91 个），
    跨平台兜底；内嵌 SVG 统一 `stroke="currentColor"`，渲染时按 DTK 窗口
    前景色着色——浅色主题深字、深色主题浅字，单套资产两种观感。
 

@@ -15,8 +15,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# 2026-12-03：内嵌集已从 bloom(GPL-2+) 换成 Lucide(ISC) 精选，
-# manifest 由 Lucide 映射表生成（见 docs/icon-assets.md）。
+# 2026-12-03：内嵌集曾从 bloom(GPL-2+) 换成 Lucide(ISC) 精选；
+# 2026-12-17 起统一为 Aurora Line 原创图标集（MIT），本脚本仅留作历史审计。
 # 本脚本仅保留 bloom 时代的审计能力；默认拒绝用系统 bloom 覆盖当前
 # 非 GPL manifest，确需重跑 bloom 审计时显式传 --bloom。
 if [[ "${1:-}" != "--bloom" ]] && ! grep -q '"license": "GPL-2+"' icons/assets/MANIFEST.json 2>/dev/null; then

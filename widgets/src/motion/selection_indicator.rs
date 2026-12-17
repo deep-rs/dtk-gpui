@@ -120,10 +120,22 @@ fn dim_id(base: &ElementId, dim: &'static str) -> ElementId {
 }
 
 impl RenderOnce for SelectionIndicator {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let target = self.target;
         if target.is_empty() {
             return div().into_any_element();
+        }
+        let static_dot = div()
+            .absolute()
+            .left(px(target.x))
+            .top(px(target.y))
+            .w(px(target.width))
+            .h(px(target.height))
+            .rounded(px(self.radius))
+            .bg(self.color);
+        if !super::enabled(cx) {
+            // 全局动效关闭：直接落到目标矩形，不挂四条 spring。
+            return static_dot.into_any_element();
         }
 
         let config = spring_fast();

@@ -36,6 +36,7 @@ use theme::ActiveDtkTheme;
 use icons::DtkIcon;
 
 use crate::a11y::{self, A11yExt as _};
+use crate::moments::PressRipple;
 
 /// 组合子元素 id（NamedChild 语义，用于 keyed hover 状态与动画元素）。
 pub(crate) fn child_id(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -338,7 +339,7 @@ impl PushButton {
 }
 
 impl RenderOnce for PushButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (h, radius, px_pad) = button_geometry(cx);
         let kind = self.kind;
         let normal = resolve_button_colors(kind, BrushState::Normal, cx.dtk_palette(), cx.dtk_is_dark());
@@ -354,9 +355,25 @@ impl RenderOnce for PushButton {
         };
         let a11y_id = a11y::id("button", &self.id.to_string());
         let label = self.label.clone();
+        // M14 基础控件动效：按下水墨晕染（自指针位置扩散，裁剪在按钮圆角内）。
+        let ripple_color = if kind == ButtonKind::Suggest {
+            DtkColor::from_rgba8(255, 255, 255, 255).to_hsla()
+        } else {
+            cx.dtk_palette().highlight().to_hsla()
+        };
+        let ripple = PressRipple::new(
+            child_id(&self.id, "press-ink"),
+            window,
+            cx,
+            ripple_color,
+            if kind == ButtonKind::Suggest { 0.34 } else { 0.30 },
+        );
+        let ripple_down = ripple.on_press();
+        let ripple_layer = ripple.layer(f32::from(radius), cx);
 
         div()
             .id(self.id)
+            .relative()
             .a11y_role(a11y_role)
             .a11y_id(a11y_id)
             .a11y_label(label.clone())
@@ -421,10 +438,12 @@ impl RenderOnce for PushButton {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover.bg).text_color(hover.fg))
                     .active(move |s| s.bg(press.bg).text_color(press.fg))
+                    .on_mouse_down(gpui_kit::MouseButton::Left, ripple_down)
                     .when_some(self.on_click, |d, cb| {
                         d.on_click(move |e, w, cx| cb(e, w, cx))
                     })
             })
+            .child(ripple_layer)
             .child(label)
     }
 }
@@ -552,6 +571,22 @@ impl RenderOnce for IconButton {
             hovered,
             &id,
         );
+        let ripple = PressRipple::new(
+            child_id(&id, "press-ink"),
+            window,
+            cx,
+            highlight.to_hsla(),
+            if flat { 0.26 } else { 0.30 },
+        );
+        let ripple_down = ripple.on_press();
+        let ripple_layer = ripple.layer(
+            if circle {
+                (bg_size * 0.5) as f32
+            } else {
+                f32::from(frame_radius(cx))
+            },
+            cx,
+        );
 
         div()
             .id(id_for_div)
@@ -580,13 +615,15 @@ impl RenderOnce for IconButton {
                             .when(!hovered, move |d| d.hover(move |s| s.bg(hover_bg.to_hsla())))
                             .active(move |s| s.bg(press_bg.to_hsla()))
                     })
-                    .child(icon),
+                    .child(icon)
+                    .child(ripple_layer),
             )
             .when(self.disabled, |d| {
                 d.cursor_default()
             })
             .when(!self.disabled, |d| {
                 d.cursor_pointer()
+                    .on_mouse_down(gpui_kit::MouseButton::Left, ripple_down)
                     .on_hover({
                         let key = id.clone();
                         move |entered, window, cx| set_hover_state(&key, *entered, window, cx)
@@ -643,7 +680,7 @@ impl ToolButton {
 }
 
 impl RenderOnce for ToolButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dark = cx.dtk_is_dark();
         let p = cx.dtk_palette().clone();
         let highlight = p.highlight();
@@ -656,9 +693,19 @@ impl RenderOnce for ToolButton {
         let disabled_fg = disabled_color(p.button_text(), p.window(), dark);
         let a11y_id = a11y::id("tool_button", &self.id.to_string());
         let label = self.label.clone();
+        let ripple = PressRipple::new(
+            child_id(&self.id, "press-ink"),
+            window,
+            cx,
+            p.highlight().to_hsla(),
+            0.28,
+        );
+        let ripple_down = ripple.on_press();
+        let ripple_layer = ripple.layer(f32::from(radius), cx);
 
         div()
             .id(self.id)
+            .relative()
             .a11y_role(a11y::Role::Button)
             .a11y_id(a11y_id)
             .a11y_label(label.clone())
@@ -679,6 +726,7 @@ impl RenderOnce for ToolButton {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg.to_hsla()).text_color(hover_fg.to_hsla()))
                     .active(move |s| s.bg(press_bg.to_hsla()).text_color(press_fg.to_hsla()))
+                    .on_mouse_down(gpui_kit::MouseButton::Left, ripple_down)
                     .when_some(self.on_click, |d, cb| {
                         d.on_click(move |e, w, cx| cb(e, w, cx))
                     })
@@ -689,6 +737,7 @@ impl RenderOnce for ToolButton {
                     .into_any_element()
             }))
             .child(self.label)
+            .child(ripple_layer)
     }
 }
 
@@ -964,6 +1013,15 @@ impl RenderOnce for FloatingButton {
             &id,
         );
         let id_for_div = id.clone();
+        let ripple = PressRipple::new(
+            child_id(&id, "press-ink"),
+            window,
+            cx,
+            DtkColor::from_rgba8(255, 255, 255, 255).to_hsla(),
+            0.40,
+        );
+        let ripple_down = ripple.on_press();
+        let ripple_layer = ripple.layer((content * 0.5) as f32, cx);
 
         div()
             .id(id_for_div)
@@ -977,6 +1035,7 @@ impl RenderOnce for FloatingButton {
             .when(self.disabled, |d| d.cursor_default())
             .when(!self.disabled, |d| {
                 d.cursor_pointer()
+                    .on_mouse_down(gpui_kit::MouseButton::Left, ripple_down)
                     .on_hover({
                         let key = id.clone();
                         move |entered, window, cx| set_hover_state(&key, *entered, window, cx)
@@ -1000,7 +1059,8 @@ impl RenderOnce for FloatingButton {
                             .hover(move |s| s.bg(hover_bg.to_hsla()))
                             .active(move |s| s.bg(press_bg.to_hsla()))
                     })
-                    .child(icon),
+                    .child(icon)
+                    .child(ripple_layer),
             )
     }
 }

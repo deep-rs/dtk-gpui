@@ -90,6 +90,8 @@ CHECKS = {
     "widgets/src/dial.rs":      [("a11y_role(", 1), ("a11y_id(", 1), ("a11y_label(", 1)],
     "widgets/src/dock.rs":      [("a11y_role(", 1), ("a11y_id(", 1), ("a11y_label(", 1)],
     "widgets/src/lyrics.rs":    [("a11y_role(", 1), ("a11y_id(", 1), ("a11y_label(", 1)],
+    # 互动动效族（M14）：统一用 a11y(role,id,label) 三件套
+    "widgets/src/moments.rs":   [("a11y(", 6)],
     # 特效族
     "widgets/src/comet.rs":     [("a11y_role(", 1), ("a11y_id(", 1), ("a11y_label(", 1)],
     "widgets/src/effects.rs":   [("a11y_role(", 1), ("a11y_id(", 1), ("a11y_label(", 1)],

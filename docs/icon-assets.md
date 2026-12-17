@@ -1,113 +1,111 @@
 # 图标资产审计
 
 > 源头 [MANIFEST.json](../icons/assets/MANIFEST.json)。
-> 许可证：**ISC**（Lucide，Feather 派生部分 MIT）；
-> 自绘缺口图标为 **MIT**（本项目）。见
-> [NOTICE.md](../icons/assets/NOTICE.md) 与
-> [LICENSE.lucide.txt](../icons/assets/LICENSE.lucide.txt)。
+> 许可证：**MIT**（本项目原创自绘，Aurora Line 图标集）。见
+> [NOTICE.md](../icons/assets/NOTICE.md)。
 
 ## 引用清单（91 个）
 
-图标名沿用 freedesktop / DTK 命名；几何取自 Lucide
-`lucide-static@1.86.0`，`custom:` 前缀为本项目自绘。
+图标名沿用 freedesktop / DTK 命名；几何全部为本项目按 **Aurora Line**
+风格原创绘制（24×24、stroke 1.8、round cap/join、`currentColor`）。
 
-| 图标名 | 上游 symbol | 许可证 | 大小 | sha256 前 8 位 |
+| 图标名 | 来源 symbol | 许可证 | 大小 | sha256 前 8 位 |
 |---|---|---|---|---|
-| application-json | `file-json` | ISC | 513B | `783c176f` |
-| application-pdf | `custom:application-pdf` | MIT | 395B | `f6f75c9f` |
-| application-x-archive | `file-archive` | ISC | 444B | `e1b55405` |
-| application-x-executable | `file-terminal` | ISC | 400B | `15ce8fbd` |
-| appointment-new | `calendar-plus` | ISC | 367B | `8c32a0ae` |
-| audio-volume-high | `volume-2` | ISC | 452B | `c8ab7d50` |
-| audio-volume-muted | `volume-x` | ISC | 419B | `2eaf7aff` |
-| audio-x-generic | `file-audio` | ISC | 445B | `b3bcc59f` |
-| camera-photo | `camera` | ISC | 415B | `130397f4` |
-| computer | `monitor` | ISC | 322B | `4b853b86` |
-| dialog-error | `circle-alert` | ISC | 308B | `3b66d52c` |
-| dialog-information | `info` | ISC | 270B | `4444da7c` |
-| dialog-question | `circle-question-mark` | ISC | 296B | `daa14875` |
-| dialog-warning | `triangle-alert` | ISC | 321B | `e9796c4b` |
-| document-new | `file-plus` | ISC | 395B | `b83117c9` |
-| document-open | `folder-open` | ISC | 381B | `d145878d` |
-| document-print | `printer` | ISC | 382B | `43909ad1` |
-| document-save | `save` | ISC | 393B | `c1cbcf11` |
-| edit-copy | `copy` | ISC | 317B | `c34fd981` |
-| edit-delete | `trash-2` | ISC | 361B | `6730a652` |
-| edit-find | `search` | ISC | 253B | `1a830517` |
-| edit-paste | `clipboard-paste` | ISC | 395B | `706017b2` |
-| edit-redo | `redo-2` | ISC | 286B | `0109eca3` |
-| edit-undo | `undo-2` | ISC | 287B | `f56edb34` |
-| folder | `folder` | ISC | 322B | `9db4a7ce` |
-| folder-desktop | `custom:folder-desktop` | MIT | 411B | `8d130e52` |
-| folder-documents | `custom:folder-documents` | MIT | 367B | `89f78bd2` |
-| folder-downloads | `folder-down` | ISC | 372B | `ab05782f` |
-| folder-music | `custom:folder-music` | MIT | 394B | `b79558c3` |
-| folder-new | `folder-plus` | ISC | 365B | `7cfcdd5e` |
-| folder-open | `folder-open` | ISC | 381B | `d145878d` |
-| folder-pictures | `custom:folder-pictures` | MIT | 390B | `49028b8c` |
-| folder-recent | `folder-clock` | ISC | 371B | `992ef307` |
-| folder-videos | `custom:folder-videos` | MIT | 354B | `f3db2be6` |
-| font-x-generic | `type` | ISC | 286B | `63ccdfb1` |
-| go-down | `arrow-down` | ISC | 240B | `af65309d` |
-| go-next | `arrow-right` | ISC | 239B | `d3eb3fe4` |
-| go-previous | `arrow-left` | ISC | 240B | `07dbb452` |
-| go-up | `arrow-up` | ISC | 239B | `8565faaa` |
-| help-contents | `circle-help` | ISC | 296B | `daa14875` |
-| image-x-generic | `file-image` | ISC | 445B | `0371d9e0` |
-| keyboard-symbolic | `keyboard` | ISC | 425B | `07092e3a` |
-| list-add | `plus` | ISC | 234B | `b1dcbaa0` |
-| list-remove | `minus` | ISC | 212B | `85444e8d` |
-| mail-message-new | `mail` | ISC | 294B | `efd75ca4` |
-| media-eject-symbolic | `eject` | ISC | 339B | `523942d0` |
-| media-optical | `disc` | ISC | 257B | `84171d9b` |
-| media-playback-pause | `pause` | ISC | 291B | `d772729f` |
-| media-playback-start | `play` | ISC | 286B | `6dc1a040` |
-| media-playback-stop | `circle-stop` | ISC | 273B | `4e0ac075` |
-| media-seek-backward | `skip-back` | ISC | 313B | `e725a2ab` |
-| media-seek-forward | `skip-forward` | ISC | 311B | `303eb7b4` |
-| music | `music` | ISC | 326B | `71137ef9` |
-| network-error-symbolic | `cloud-alert` | ISC | 307B | `42932987` |
-| network-hotspot | `radio-tower` | ISC | 453B | `149cede7` |
-| network-mobile-4g-on | `signal-high` | ISC | 280B | `d353297f` |
-| network-offline-symbolic | `wifi-off` | ISC | 462B | `d7b644df` |
-| network-vpn-active-symbolic | `shield-check` | ISC | 393B | `a9696f8e` |
-| network-wireless-6-high-symbolic | `wifi-high` | ISC | 293B | `ee45ac44` |
-| network-workgroup | `network` | ISC | 417B | `b48734b6` |
-| non-starred | `star-off` | ISC | 584B | `d972ea93` |
-| object-select | `check` | ISC | 219B | `48f9a7aa` |
-| package-x-generic | `package` | ISC | 420B | `544f8593` |
-| phone | `smartphone` | ISC | 272B | `576d074f` |
-| preferences-desktop-theme | `palette` | ISC | 543B | `7067da06` |
-| preferences-system | `settings` | ISC | 564B | `1eee1f24` |
-| process-stop | `circle-x` | ISC | 269B | `11ea7759` |
-| rotate-left | `rotate-ccw` | ISC | 275B | `e02e91d8` |
-| rotate-right | `rotate-cw` | ISC | 277B | `d6ec48a7` |
-| search | `search` | ISC | 253B | `1a830517` |
-| starred | `star` | ISC | 568B | `30b88aa2` |
-| system-lock-screen | `lock` | ISC | 287B | `11b3e4d2` |
-| system-shutdown | `power` | ISC | 254B | `4ec3c0ec` |
-| terminal | `terminal` | ISC | 239B | `f83d357d` |
-| text-plain | `file-text` | ISC | 416B | `764ded10` |
-| user-home | `house` | ISC | 361B | `f4543928` |
-| user-info | `user` | ISC | 277B | `586b6e3f` |
-| user-trash | `trash` | ISC | 361B | `6730a652` |
-| video-x-generic | `file-video` | ISC | 469B | `50119224` |
-| view-fullscreen | `maximize` | ISC | 340B | `bccfe237` |
-| view-hidden | `eye-off` | ISC | 478B | `f6b46ada` |
-| view-list-icons | `layout-grid` | ISC | 390B | `f891d8f7` |
-| view-refresh | `refresh-cw` | ISC | 366B | `57fa3763` |
-| view-restore | `minimize` | ISC | 340B | `b068046f` |
-| visibility | `eye` | ISC | 338B | `c3b47e0c` |
-| window-close | `x` | ISC | 238B | `8e484864` |
-| window-maximize | `square` | ISC | 241B | `720572ab` |
-| window-minimize | `minus` | ISC | 212B | `85444e8d` |
-| window-restore | `square-stack` | ISC | 379B | `5dc7715b` |
-| zoom-in | `zoom-in` | ISC | 350B | `bdf0042d` |
-| zoom-out | `zoom-out` | ISC | 310B | `c5f7d3cc` |
+| application-json | `aurora:application-json` | MIT | 556B | `9792bc34` |
+| application-pdf | `aurora:application-pdf` | MIT | 542B | `58842638` |
+| application-x-archive | `aurora:application-x-archive` | MIT | 423B | `7eccceb2` |
+| application-x-executable | `aurora:application-x-executable` | MIT | 417B | `c0696d1c` |
+| appointment-new | `aurora:appointment-new` | MIT | 309B | `ac56a4f9` |
+| audio-volume-high | `aurora:audio-volume-high` | MIT | 394B | `9d3f72ea` |
+| audio-volume-muted | `aurora:audio-volume-muted` | MIT | 357B | `3197eb06` |
+| audio-x-generic | `aurora:audio-x-generic` | MIT | 432B | `e7feb4bf` |
+| camera-photo | `aurora:camera-photo` | MIT | 439B | `2e3ce262` |
+| computer | `aurora:computer` | MIT | 278B | `04cbd8ce` |
+| dialog-error | `aurora:dialog-error` | MIT | 253B | `ad9fe0ac` |
+| dialog-information | `aurora:dialog-information` | MIT | 310B | `d7238dc5` |
+| dialog-question | `aurora:dialog-question` | MIT | 349B | `01da9b46` |
+| dialog-warning | `aurora:dialog-warning` | MIT | 360B | `80c7e88a` |
+| document-new | `aurora:document-new` | MIT | 351B | `3f98b0ef` |
+| document-open | `aurora:document-open` | MIT | 420B | `934eb258` |
+| document-print | `aurora:document-print` | MIT | 392B | `7b16f9a2` |
+| document-save | `aurora:document-save` | MIT | 354B | `c85eaa53` |
+| edit-copy | `aurora:edit-copy` | MIT | 319B | `1f35ad36` |
+| edit-delete | `aurora:edit-delete` | MIT | 392B | `54dbd506` |
+| edit-find | `aurora:edit-find` | MIT | 259B | `67883811` |
+| edit-paste | `aurora:edit-paste` | MIT | 367B | `af48b932` |
+| edit-redo | `aurora:edit-redo` | MIT | 252B | `d2593487` |
+| edit-undo | `aurora:edit-undo` | MIT | 249B | `b22b2622` |
+| folder | `aurora:folder` | MIT | 314B | `63843935` |
+| folder-desktop | `aurora:folder-desktop` | MIT | 447B | `2c17252b` |
+| folder-documents | `aurora:folder-documents` | MIT | 390B | `102c850b` |
+| folder-downloads | `aurora:folder-downloads` | MIT | 382B | `51ec5f40` |
+| folder-music | `aurora:folder-music` | MIT | 451B | `2c909f6c` |
+| folder-new | `aurora:folder-new` | MIT | 370B | `9bce8f18` |
+| folder-open | `aurora:folder-open` | MIT | 420B | `934eb258` |
+| folder-pictures | `aurora:folder-pictures` | MIT | 476B | `f8864c9a` |
+| folder-recent | `aurora:folder-recent` | MIT | 419B | `3b6b530c` |
+| folder-videos | `aurora:folder-videos` | MIT | 385B | `0a9471f1` |
+| font-x-generic | `aurora:font-x-generic` | MIT | 250B | `c0bd8429` |
+| go-down | `aurora:go-down` | MIT | 247B | `a4b78f8f` |
+| go-next | `aurora:go-next` | MIT | 247B | `8f5f86bc` |
+| go-previous | `aurora:go-previous` | MIT | 248B | `2bb08a3a` |
+| go-up | `aurora:go-up` | MIT | 248B | `644176ba` |
+| help-contents | `aurora:help-contents` | MIT | 439B | `574b0f1a` |
+| image-x-generic | `aurora:image-x-generic` | MIT | 523B | `8d7e038d` |
+| keyboard-symbolic | `aurora:keyboard-symbolic` | MIT | 606B | `9ebd6b6d` |
+| list-add | `aurora:list-add` | MIT | 222B | `9d601e3d` |
+| list-remove | `aurora:list-remove` | MIT | 212B | `6d9f2184` |
+| mail-message-new | `aurora:mail-message-new` | MIT | 316B | `7834f4fa` |
+| media-eject-symbolic | `aurora:media-eject-symbolic` | MIT | 322B | `caab0191` |
+| media-optical | `aurora:media-optical` | MIT | 298B | `7502f80a` |
+| media-playback-pause | `aurora:media-playback-pause` | MIT | 234B | `3d17eb2c` |
+| media-playback-start | `aurora:media-playback-start` | MIT | 287B | `c3bdd1cc` |
+| media-playback-stop | `aurora:media-playback-stop` | MIT | 245B | `54601bd5` |
+| media-seek-backward | `aurora:media-seek-backward` | MIT | 247B | `abbbbaa0` |
+| media-seek-forward | `aurora:media-seek-forward` | MIT | 249B | `0b401835` |
+| music | `aurora:music` | MIT | 288B | `27c9f1b6` |
+| network-error-symbolic | `aurora:network-error-symbolic` | MIT | 373B | `aa753f37` |
+| network-hotspot | `aurora:network-hotspot` | MIT | 395B | `642f1242` |
+| network-mobile-4g-on | `aurora:network-mobile-4g-on` | MIT | 278B | `80513083` |
+| network-offline-symbolic | `aurora:network-offline-symbolic` | MIT | 357B | `2ad687f0` |
+| network-vpn-active-symbolic | `aurora:network-vpn-active-symbolic` | MIT | 299B | `4a0fa3d2` |
+| network-wireless-6-high-symbolic | `aurora:network-wireless-6-high-symbolic` | MIT | 377B | `ea846fd7` |
+| network-workgroup | `aurora:network-workgroup` | MIT | 370B | `4d04762b` |
+| non-starred | `aurora:non-starred` | MIT | 334B | `332bc818` |
+| object-select | `aurora:object-select` | MIT | 222B | `fe5ac579` |
+| package-x-generic | `aurora:package-x-generic` | MIT | 293B | `e8d17686` |
+| phone | `aurora:phone` | MIT | 330B | `e7151fad` |
+| preferences-desktop-theme | `aurora:preferences-desktop-theme` | MIT | 509B | `f3a62075` |
+| preferences-system | `aurora:preferences-system` | MIT | 418B | `cf8e688e` |
+| process-stop | `aurora:process-stop` | MIT | 338B | `34d7379d` |
+| rotate-left | `aurora:rotate-left` | MIT | 249B | `b22b2622` |
+| rotate-right | `aurora:rotate-right` | MIT | 252B | `d2593487` |
+| search | `aurora:search` | MIT | 259B | `67883811` |
+| starred | `aurora:starred` | MIT | 376B | `753ee8cd` |
+| system-lock-screen | `aurora:system-lock-screen` | MIT | 341B | `d6174e40` |
+| system-shutdown | `aurora:system-shutdown` | MIT | 251B | `9163c795` |
+| terminal | `aurora:terminal` | MIT | 297B | `873766a9` |
+| text-plain | `aurora:text-plain` | MIT | 378B | `6df3bb25` |
+| user-home | `aurora:user-home` | MIT | 331B | `d84456af` |
+| user-info | `aurora:user-info` | MIT | 278B | `6776d948` |
+| user-trash | `aurora:user-trash` | MIT | 392B | `54dbd506` |
+| video-x-generic | `aurora:video-x-generic` | MIT | 372B | `69725501` |
+| view-fullscreen | `aurora:view-fullscreen` | MIT | 312B | `878ff5e5` |
+| view-hidden | `aurora:view-hidden` | MIT | 325B | `fbfa732f` |
+| view-list-icons | `aurora:view-list-icons` | MIT | 414B | `a1042021` |
+| view-refresh | `aurora:view-refresh` | MIT | 329B | `615c2543` |
+| view-restore | `aurora:view-restore` | MIT | 255B | `f8be734b` |
+| visibility | `aurora:visibility` | MIT | 303B | `214ca825` |
+| window-close | `aurora:window-close` | MIT | 232B | `361187f3` |
+| window-maximize | `aurora:window-maximize` | MIT | 239B | `f48113c3` |
+| window-minimize | `aurora:window-minimize` | MIT | 229B | `8b312945` |
+| window-restore | `aurora:window-restore` | MIT | 319B | `de4f7d0e` |
+| zoom-in | `aurora:zoom-in` | MIT | 297B | `dc5287dd` |
+| zoom-out | `aurora:zoom-out` | MIT | 284B | `bdff0ecb` |
 
 ## 体积预算
 
-- SVG 合计：**31,585 B ≈ 30.8 KiB**（91 个）。
+- SVG 合计：**30,763 B ≈ 30.0 KiB**（91 个）。
 - 预算门禁：内嵌合计 ≤ 4 MiB（`scripts/gate-icons.sh` 复核）。
 
 ## 解析链与开关
@@ -125,9 +123,8 @@
 
 ## 维护说明
 
-- 上游版本固定为 `lucide-static@1.86.0`；升级时整表重拉并重算
-  MANIFEST 的 `sha256`/`bytes`。
-- 新增/替换图标后运行 `bash scripts/gate-icons.sh`，并同步 Vela 侧
-  许可证/SBOM 门禁（ISC + Feather MIT + 自绘 MIT）。
-- 自绘缺口仅限 Lucide 无对应 glyph 的语义名（当前 6 个）；新增自绘
-  条目必须保持 24×24、stroke 2、round cap/join 的 Lucide 风格。
+- 图标集为本项目原创（Aurora Line），不再依赖 Lucide 上游；新增或调整
+  图标时保持 24×24 网格、`stroke="currentColor"`、1.8 线宽与 round cap/join，
+  并重算 MANIFEST 的 `sha256`/`bytes` 与本表。
+- 新增/替换图标后运行 `bash scripts/gate-icons.sh` 复核引用覆盖、空环境
+  完整性与体积预算。
