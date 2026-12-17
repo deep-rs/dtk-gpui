@@ -1909,6 +1909,8 @@ impl RenderOnce for TabBar {
 
         // ---- 添加钮：36×36 @ (tabs_end + 10, 2)，圆角 8 的 Light→Dark 渐变 +
         // 1px FrameBorder（chameleon PE_PanelButtonCommand；hover/press 不改底色）。
+        // 紧凑模式下标签条只有 32 高：按钮钳到条内，否则底部被 overflow 裁掉。
+        let add_size = TAB_ADD_BUTTON_SIZE.min(crate::sizemode::tab_bar_height(mode) - TAB_ADD_TOP);
         let mut add: Option<gpui_kit::AnyElement> = None;
         if self.add_button {
             let add_x = inset + tabs_end + TAB_ADD_GAP - scroll_offset;
@@ -1923,8 +1925,8 @@ impl RenderOnce for TabBar {
                     .absolute()
                     .left(px(add_x as f32))
                     .top(px(TAB_ADD_TOP as f32))
-                    .w(px(TAB_ADD_BUTTON_SIZE as f32))
-                    .h(px(TAB_ADD_BUTTON_SIZE as f32))
+                    .w(px(add_size as f32))
+                    .h(px(add_size as f32))
                     .flex()
                     .items_center()
                     .justify_center()
