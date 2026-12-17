@@ -33,6 +33,7 @@ pub(crate) fn demo_license_texts() -> Vec<SharedString> {
 /// DAboutDialog / DLicenseDialog（T26）。
 pub(crate) fn build_dialog_page(
     g: &Gallery,
+    window: &mut gpui_kit::Window,
     cx: &gpui_kit::App,
     p: &theme::Palette,
 ) -> gpui_kit::AnyElement {
@@ -65,6 +66,7 @@ pub(crate) fn build_dialog_page(
             &g.password_echo,
             "dialog-password",
             a11y::label(a11y::KEY_INPUT_PASSWORD),
+            window,
             cx,
         ))
         .button(DialogButton::new("dialog-restore-cancel", "取消"))
@@ -190,6 +192,7 @@ pub(crate) fn build_dialog_page(
                     &g.cd_input_state,
                     "cd-widget-input",
                     a11y::label(a11y::KEY_INPUT_TEXT),
+                    window,
                     cx,
                 )),
         )

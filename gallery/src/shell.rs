@@ -391,7 +391,7 @@ fn build_page(
     } else if sel == 7 {
         pages::build_spinner_page(p)
     } else if sel == 8 {
-        pages::build_dialog_page(g, cx, p)
+        pages::build_dialog_page(g, window, cx, p)
     } else if sel == 9 {
         pages::build_progress_page(p)
     } else if sel == 10 {

@@ -1213,8 +1213,10 @@ impl RenderOnce for KeySequenceEdit {
         }
 
         let h = crate::inputs::line_edit_height_for(cx);
-        // PE_PanelLineEdit：Button 底、无描边；聚焦 2px Highlight（oracle）。
-        let border = if focused { 2.0 } else { 1.0 };
+        // PE_PanelLineEdit：Button 底、无描边；聚焦框 = PE_FrameFocusRect
+        // 自绘（2px Highlight + 1px Base，与 DLineEdit 同一 drawBorder 真值）。
+        // 布局用 padding 而非边框：DKeyWidget 左右 layout margin 为 9，减去
+        // 1px 内缩 → oracle 芯片右缘距控件 8px，且焦点框紧贴控件边缘。
         div()
             .id(self.id.clone())
             .track_focus(&focus)
@@ -1223,26 +1225,19 @@ impl RenderOnce for KeySequenceEdit {
             .flex()
             .items_center()
             .gap(px(5.))
-            // DKeyWidget 的左右 layout margin 为 9，但 QLineEdit 边框占 1px →
-            // oracle 芯片右缘距控件 8px；聚焦时把边框差补进 padding。
-            .when(align_left, |d| d.pl(px((8.0 - border) as f32)))
-            .when(!align_left, |d| d.pr(px((8.0 - border) as f32)))
+            .when(align_left, |d| d.pl(px(8.0)))
+            .when(!align_left, |d| d.pr(px(8.0)))
             .when(align_left, |d| d.justify_start())
             .when(!align_left, |d| d.justify_end())
             .rounded(px(radius as f32))
             .bg(p.button().to_hsla())
-            .border(px(border as f32))
-            .border_color(if focused {
-                p.highlight().to_hsla()
-            } else {
-                p.button().to_hsla()
-            })
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 click_focus.focus(window, cx);
                 click_state.update(cx, |s, cx| s.start_recording(window, cx));
             })
             .children(chips)
+            .when(focused, |d| d.child(crate::inputs::dtk_focus_rect(radius as f32, cx)))
             .on_key_down(window.listener_for(&self.state, KeySequenceEditState::on_key_down))
     }
 }

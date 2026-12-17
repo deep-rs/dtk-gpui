@@ -30,6 +30,7 @@ pub(crate) fn build_edit_page(
             &g.line_state,
             "edit-line",
             a11y::label(a11y::KEY_INPUT_TEXT),
+            window,
             cx,
         )
         .into_any_element(),
@@ -53,6 +54,7 @@ pub(crate) fn build_edit_page(
             &g.password_echo,
             "edit-password",
             a11y::label(a11y::KEY_INPUT_PASSWORD),
+            window,
             cx,
         )
         .into_any_element(),
@@ -63,6 +65,7 @@ pub(crate) fn build_edit_page(
             &g.search_state,
             "edit-search",
             a11y::label(a11y::KEY_INPUT_SEARCH),
+            window,
             cx,
         )
         .into_any_element(),
@@ -73,6 +76,7 @@ pub(crate) fn build_edit_page(
             "chooser",
             a11y::label(a11y::KEY_INPUT_FILE),
             &g.chooser_state,
+            window,
             cx,
             noop,
         )
@@ -141,6 +145,7 @@ pub(crate) fn build_edit_page(
             &g.alert_line_state,
             &g.alert_line,
             320.0,
+            window,
             cx,
         )
         .into_any_element(),

@@ -451,11 +451,12 @@ fn input_fill(cx: &App) -> gpui_kit::Hsla {
 /// `DLineEdit`：DTK 单行输入（高 24/36，圆角/配色走 DTK 主题映射）。
 ///
 /// 旧调用点（dialogs.rs 等）无 id 参数：a11y 用实体 id + 通用「文本输入框」文案。
-pub fn line_edit(state: &Entity<InputState>, cx: &App) -> Input {
+pub fn line_edit(state: &Entity<InputState>, window: &Window, cx: &App) -> gpui_kit::AnyElement {
     line_edit_with(
         state,
         default_a11y_name(state),
         a11y::label(a11y::KEY_INPUT_TEXT),
+        window,
         cx,
     )
 }
@@ -466,15 +467,99 @@ pub fn line_edit_with(
     state: &Entity<InputState>,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    window: &Window,
     cx: &App,
-) -> Input {
+) -> gpui_kit::AnyElement {
+    line_edit_with_fill(state, id, label, input_fill(cx), window, cx)
+}
+
+/// [`line_edit_with`] 的可换底色版本（DLineEdit::setAlert 告警底色等）。
+pub(crate) fn line_edit_with_fill(
+    state: &Entity<InputState>,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    fill: Hsla,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::AnyElement {
     let h = line_edit_height_for(cx);
     // 注意：Input 自带同名 inherent `h()`（多行专用），必须走 Styled::h 才能
     // 覆盖 gpui-kit 默认 input_h(Size::Medium)=32，否则紧凑 24 不生效。
-    gpui_kit::Styled::h(Input::new(state), px(h as f32))
-        .bg(input_fill(cx))
+    let input = gpui_kit::Styled::h(Input::new(state), px(h as f32))
+        .bg(fill)
         .accessibility_id(a11y::id("line_edit", &id.into()))
-        .aria_label(label)
+        .aria_label(label);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    line_edit_panel(input, focused, cx).into_any_element()
+}
+
+/// 行编辑 + 尾部内嵌元素（组合框箭头等；a11y 同 [`line_edit`]）。
+pub(crate) fn line_edit_with_suffix(
+    state: &Entity<InputState>,
+    suffix: gpui_kit::AnyElement,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let h = line_edit_height_for(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    line_edit_panel(
+        gpui_kit::Styled::h(Input::new(state), px(h as f32))
+            .bg(input_fill(cx))
+            .accessibility_id(a11y::id("line_edit", &default_a11y_name(state)))
+            .aria_label(a11y::label(a11y::KEY_INPUT_TEXT))
+            .suffix(suffix),
+        focused,
+        cx,
+    )
+}
+
+/// DTK 行编辑面板：Input 内核（关闭 gpui-kit 自带聚焦描边与外扩焦点环）
+/// + 自绘 `PE_FrameFocusRect` 焦点框。返回整宽相对定位容器，调用方可再
+/// 收窄宽度（`.w(..)` / `.flex_1()`）。
+pub(crate) fn line_edit_panel(input: Input, focused: bool, cx: &App) -> Div {
+    let radius = crate::sizemode::frame_radius(cx.dtk_theme().size_mode()) as f32;
+    div()
+        .relative()
+        .w_full()
+        // 未聚焦边框保持 Button 同色常驻（T38：内容不位移）；聚焦框自绘。
+        .child(input.focus_bordered(false))
+        .when(focused, |d| d.child(dtk_focus_rect(radius, cx)))
+}
+
+/// chameleon `drawBorder`（`PE_FrameFocusRect`）的焦点框：外 2px Highlight
+/// + 内 1px Base。DTK 先以 2px Base 笔在边缘内缩 1px 画内框、再以 2px
+/// Highlight 笔在边缘画外框，重叠后可见 2px 蓝 + 1px 白。图3 实机采样：
+/// 蓝 (31,110,231)、白 (255,255,255)、填充 Button (229,229,229)。
+pub(crate) fn dtk_focus_rect(radius: f32, cx: &App) -> Div {
+    let p = cx.dtk_palette();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded(px(radius))
+                .border(px(2.))
+                .border_color(p.highlight().to_hsla()),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(px(2.))
+                .right(px(2.))
+                .bottom(px(2.))
+                .rounded(px((radius - 2.).max(0.)))
+                .border_1()
+                .border_color(p.base().to_hsla()),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -512,8 +597,8 @@ fn underline_base_color(cx: &App) -> Hsla {
 ///
 /// 与 [`line_edit_with`] 差异：签名收 `&Window`（渲染期读焦点——焦点变化
 /// 本身触发整窗重渲染，无需监听器）；返回包裹容器（Input 叠加下划线层）
-/// 而非 Input 本体；内核聚焦描边保留（DTK 口径），下划线为叠加焦点指示，
-/// wrapper 裁剪同时盖掉内核外扩焦点环（Fluent 下划线模式的在案口径）。
+/// 而非 Input 本体；聚焦框同 DTK `PE_FrameFocusRect`（2px Highlight + 1px
+/// Base），下划线为叠加焦点指示，wrapper 裁剪保证两者都不越界。
 pub fn line_edit_underline_with(
     state: &Entity<InputState>,
     id: impl Into<SharedString>,
@@ -535,6 +620,9 @@ pub fn line_edit_underline_with(
         .bg(input_fill(cx))
         .accessibility_id(a11y::id("line_edit", &id))
         .aria_label(label)
+        // PE_FrameFocusRect 由外层统一自绘（DTK drawBorder），内核不再画
+        // 1px 描边 + 外扩焦点环。
+        .focus_bordered(false)
         .flex_1();
     div()
         .w_full()
@@ -543,6 +631,7 @@ pub fn line_edit_underline_with(
         .rounded(px(radius))
         .overflow_hidden()
         .child(input)
+        .when(focused, |d| d.child(dtk_focus_rect(radius, cx)))
         .child(
             div().absolute().inset_0().with_spring(
                 child_id(&element_id, "underline-spring"),
@@ -626,6 +715,7 @@ pub fn sync_password_masked(
 pub fn password_edit(
     state: &Entity<InputState>,
     echo: &Rc<Cell<EchoMode>>,
+    window: &Window,
     cx: &App,
 ) -> gpui_kit::AnyElement {
     password_edit_with(
@@ -633,6 +723,7 @@ pub fn password_edit(
         echo,
         default_a11y_name(state),
         a11y::label(a11y::KEY_INPUT_PASSWORD),
+        window,
         cx,
     )
 }
@@ -643,9 +734,11 @@ pub fn password_edit_with(
     echo: &Rc<Cell<EchoMode>>,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    window: &Window,
     cx: &App,
 ) -> gpui_kit::AnyElement {
     let h = line_edit_height_for(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
     let eye = PasswordEyeButton {
         id: ElementId::named_usize("dtk-password-eye", 0),
         state: state.clone(),
@@ -657,22 +750,31 @@ pub fn password_edit_with(
         .gap(px(10.0)) // T38 探针：填充 270 + 缝 10 + 钮 40
         .h(px(h as f32))
         .child(
-            gpui_kit::Styled::h(Input::new(state), px(h as f32))
-                .bg(input_fill(cx))
-                .accessibility_id(a11y::id("password", &id.into()))
-                .aria_label(label)
-                .flex_1(),
+            line_edit_panel(
+                gpui_kit::Styled::h(Input::new(state), px(h as f32))
+                    .bg(input_fill(cx))
+                    .accessibility_id(a11y::id("password", &id.into()))
+                    .aria_label(label),
+                focused,
+                cx,
+            )
+            .flex_1(),
         )
         .child(eye.into_any_element())
         .into_any_element()
 }
 
 /// `DSearchEdit`：搜索输入——search 前缀图标 + 可清除。
-pub fn search_edit(state: &Entity<InputState>, cx: &App) -> Input {
+pub fn search_edit(
+    state: &Entity<InputState>,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::AnyElement {
     search_edit_with(
         state,
         default_a11y_name(state),
         a11y::label(a11y::KEY_INPUT_SEARCH),
+        window,
         cx,
     )
 }
@@ -682,21 +784,28 @@ pub fn search_edit_with(
     state: &Entity<InputState>,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    window: &Window,
     cx: &App,
-) -> Input {
+) -> gpui_kit::AnyElement {
     let h = line_edit_height_for(cx);
-    gpui_kit::Styled::h(Input::new(state), px(h as f32))
-        .bg(input_fill(cx))
-        .accessibility_id(a11y::id("search", &id.into()))
-        .aria_label(label)
-        .cleanable(true)
-        .prefix(
-            div()
-                .flex()
-                .items_center()
-                .px(px(SEARCH_ICON_EDITING_X as f32))
-                .child(DtkIcon::from_theme(ICON_SEARCH).size(px(16.0))),
-        )
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    line_edit_panel(
+        gpui_kit::Styled::h(Input::new(state), px(h as f32))
+            .bg(input_fill(cx))
+            .accessibility_id(a11y::id("search", &id.into()))
+            .aria_label(label)
+            .cleanable(true)
+            .prefix(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(SEARCH_ICON_EDITING_X as f32))
+                    .child(DtkIcon::from_theme(ICON_SEARCH).size(px(16.0))),
+            ),
+        focused,
+        cx,
+    )
+    .into_any_element()
 }
 
 /// `DFileChooserEdit`：路径输入 + suggest 目录钮（侧钮外置，同 DPasswordEdit）。
@@ -705,6 +814,7 @@ pub fn search_edit_with(
 pub fn file_chooser_edit(
     id: impl Into<ElementId>,
     state: &Entity<InputState>,
+    window: &Window,
     cx: &App,
     on_choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
@@ -712,6 +822,7 @@ pub fn file_chooser_edit(
         id,
         a11y::label(a11y::KEY_INPUT_FILE),
         state,
+        window,
         cx,
         on_choose,
     )
@@ -723,10 +834,12 @@ pub fn file_chooser_edit_with(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     state: &Entity<InputState>,
+    window: &Window,
     cx: &App,
     on_choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
     let h = line_edit_height_for(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
     let element_id: ElementId = id.into();
     let a11y_id = a11y::id("file_chooser", &element_id.to_string());
     let btn = SuggestSideButton::new(child_id(&element_id, "chooser"), DtkIcon::from_theme(ICON_FOLDER_OPEN))
@@ -737,11 +850,15 @@ pub fn file_chooser_edit_with(
         .gap(px(10.0))
         .h(px(h as f32))
         .child(
-            gpui_kit::Styled::h(Input::new(state), px(h as f32))
-                .bg(input_fill(cx))
-                .accessibility_id(a11y_id)
-                .aria_label(label)
-                .flex_1(),
+            line_edit_panel(
+                gpui_kit::Styled::h(Input::new(state), px(h as f32))
+                    .bg(input_fill(cx))
+                    .accessibility_id(a11y_id)
+                    .aria_label(label),
+                focused,
+                cx,
+            )
+            .flex_1(),
         )
         .child(btn.into_any_element())
         .into_any_element()
@@ -921,7 +1038,7 @@ impl SpinBox {
 }
 
 impl RenderOnce for SpinBox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let h = spin_box_height_for(cx);
         let p = cx.dtk_palette().clone();
         let dark = cx.dtk_is_dark();
@@ -956,12 +1073,12 @@ impl RenderOnce for SpinBox {
             self.logic,
         );
 
-        // 步进钮嵌入 Input 框内（prefix/suffix），框本体 = Input 自绘（底色/
-        // 聚焦描边走 gpui-kit DTK 主题映射）；纵排钮位 = Fluent 顶部 +2fw /
-        // 贴底 −fw 的 flex 近似。
+        // 步进钮嵌入 Input 框内（prefix/suffix），框本体 = Input 自绘（底色
+        // 统一 DTK 面板 + PE_FrameFocusRect 焦点框）；纵排钮位 = Fluent
+        // 顶部 +2fw / 贴底 −fw 的 flex 近似。
+        let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
         let input = Styled::h(Input::new(&self.state), px(h as f32))
             .bg(input_fill(cx))
-            .w(px(self.width as f32))
             .accessibility_id(a11y::id("spin", &self.id.to_string()))
             .aria_label(a11y::label(a11y::KEY_INPUT_SPIN));
         let input = match self.arrangement {
@@ -995,6 +1112,7 @@ impl RenderOnce for SpinBox {
                 .prefix(down_btn.h(px(bh as f32)).into_any_element())
                 .suffix(up_btn.h(px(bh as f32)).into_any_element()),
         };
+        let input = line_edit_panel(input, focused, cx).w(px(self.width as f32));
 
         // Up/Down 步进（QAbstractSpinBox 键语义）；其余键放行编辑器。
         let kstate = self.state.clone();

@@ -1017,7 +1017,7 @@ impl InputDialog {
 }
 
 impl RenderOnce for InputDialog {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         // DLineEdit 的清除钮：有文本时常驻（Qt QLineEditIconButton 26×22，白圆 14 +
         // 8×8 灰蓝 X #838C9C；T50 oracle）。gpui-kit Input 自带的 cleanable 只在悬停/
@@ -1081,6 +1081,7 @@ impl RenderOnce for InputDialog {
                 &self.state,
                 format!("{}-edit", id),
                 a11y::label(a11y::KEY_INPUT_TEXT),
+                window,
                 cx,
             ))
             .when(has_text, |d| d.child(clear));

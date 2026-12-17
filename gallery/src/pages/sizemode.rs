@@ -298,6 +298,7 @@ pub(crate) fn build_sizemode_page(
                     &g.line_state,
                     "sizemode-line",
                     a11y::label(a11y::KEY_INPUT_TEXT),
+                    window,
                     cx,
                 )))
                 .child(caption(format!("{} 高", num(edit_h)))),

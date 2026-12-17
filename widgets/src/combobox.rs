@@ -988,8 +988,7 @@ impl RenderOnce for EditableComboBox {
                 },
             );
 
-        let field = crate::inputs::line_edit(&input, cx)
-            .suffix(arrow)
+        let field = crate::inputs::line_edit_with_suffix(&input, arrow.into_any_element(), window, cx)
             .w(px(self.width as f32));
 
         let popup = open.then(|| {

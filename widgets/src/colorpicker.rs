@@ -2540,6 +2540,7 @@ impl RenderOnce for ColorPicker {
                                     "dtk.color_picker.channel",
                                     &[("name", label.to_string())],
                                 ),
+                                window,
                                 cx,
                             )),
                     )
@@ -2594,6 +2595,7 @@ impl RenderOnce for ColorPicker {
                             &hex_state,
                             "hex",
                             a11y::label(a11y::KEY_COLOR_PICKER_HEX),
+                            window,
                             cx,
                         )),
                 );

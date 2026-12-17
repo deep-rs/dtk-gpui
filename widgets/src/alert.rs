@@ -41,7 +41,7 @@ use theme::ActiveDtkTheme;
 
 use crate::a11y::{self, A11yExt as _};
 use crate::buttons::{child_id, frame_radius_for};
-use crate::inputs::{line_edit_height_for, line_edit_with, spin_box_with};
+use crate::inputs::{line_edit_height_for, line_edit_with_fill, spin_box_with};
 
 // ---------------------------------------------------------------------------
 // 规格常量与真值纯函数
@@ -390,18 +390,23 @@ pub fn alert_line_edit(
     state: &Entity<InputState>,
     alert: &Entity<AlertState>,
     width: f64,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let element_id: ElementId = id.into();
-    let mut input = line_edit_with(
+    let fill = if alert.read(cx).alert {
+        alert_background(cx.dtk_palette()).to_hsla()
+    } else {
+        cx.dtk_palette().button().to_hsla()
+    };
+    let input = line_edit_with_fill(
         state,
         element_id.to_string(),
         a11y::label(a11y::KEY_INPUT_TEXT),
+        fill,
+        window,
         cx,
     );
-    if alert.read(cx).alert {
-        input = input.bg(alert_background(cx.dtk_palette()).to_hsla());
-    }
     AlertControl::new(element_id, alert)
         .target_height(line_edit_height_for(cx))
         .target_width(width)
