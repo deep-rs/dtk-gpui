@@ -1,0 +1,45 @@
+{
+  "skill_name": "dtk-gpui",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "在这个 Rust GPUI 应用 /tmp/settings-app 里接入 dtk-gpui：做一个 DTK 风格的设置窗口（侧边栏 + 带图标的设置项 + 开关），启动时能切换浅色/深色和紧凑模式，图标用库的子统，别自己画 SVG。改完保证能 cargo check。",
+      "expected_output": "Agent first locates the current dtk-gpui source/ref, reads current exports, module docs, and gallery bootstrap/shell/pages, then wires startup in the correct order (GPUI init, DTK theme/size mode, icon state, locale/font as needed), opens the DTK window shell via the gallery-recommended path/options, and composes existing widgets with palette tokens and theme icon lookup. No invented APIs or copied stale catalog; compile check passes and remaining manual visual checks are noted.",
+      "files": [],
+      "assertions": [
+        "Final response states the local path or GitHub ref of dtk-gpui used as source of truth",
+        "Code uses only imports/constructors/builder methods verified from the consulted source or gallery pages",
+        "Startup order and window opening options follow the current gallery bootstrap/shell",
+        "Colors come from DTK palette/theme roles rather than raw hex/rgb literals",
+        "Icons use the library icon-theme type/name lookup and the icon state is initialized before rendering",
+        "Both light/dark and normal/compact switching are wired through the library theme API"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "dtk-gpui 里设置页的搜索框和开关在深色、紧凑模式下样式不一致，禁用和悬停状态也不统一；顺便给这个页面的控件补上合理的可访问性名称和中英文文案。注意 --screenshot 的回归截图不能因为动效变得不稳定。",
+      "expected_output": "Agent inspects the live widget module headers, theme/palette/size-mode helpers, a11y conventions, locale files, and motion contract; fixes styling/state via shared palette/brush/flags and size-mode helpers, adds accessible role/id/label with stable ids plus both locale entries, preserves reduce-motion/static screenshot determinism, and runs targeted tests/gates.",
+      "files": [],
+      "assertions": [
+        "Changes reference verified current module APIs and theme/size-mode helpers",
+        "Hover/press/disabled/selected styling follows shared palette/brush/state conventions instead of one-off colors",
+        "New controls have accessibility role/id/label and new strings exist in every shipped locale",
+        "Motion behavior renders a deterministic terminal state under reduce-motion/screenshot mode or is unchanged",
+        "Relevant tests or gate scripts for touched areas are run and their results reported"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "这台机器上没有 dtk-gpui 的本地 checkout。请直接按 GitHub 上最新源码，给我一个最小可编译示例：新建一个 crate 依赖 dtk-gpui，显示一个按 DTK 主题着色、带图标的按钮。",
+      "expected_output": "Agent uses the skill's local-first helper, gets github:deep-rs/dtk-gpui@<ref>, lists/reads the repository files to verify current dependency/facade exports, bootstrap, theme/icon setup, and widget builder APIs, then creates a minimal crate using only those verified names and notes how to compile/check with a path or git dependency.",
+      "files": [],
+      "assertions": [
+        "Agent acknowledges no local checkout and reports the GitHub repo/ref actually fetched",
+        "Agent lists or reads current repository files instead of recalling component names from training data",
+        "Generated Cargo.toml and Rust code use verified current crate paths and API signatures",
+        "Generated example applies DTK theme init, icon state init, and palette-token styling",
+        "Agent notes network/version caveats instead of fabricating unavailable details"
+      ]
+    }
+  ]
+}

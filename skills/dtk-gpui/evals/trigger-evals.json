@@ -1,0 +1,30 @@
+[
+  {
+    "query": "用 dtk-gpui 给设置面板加一个带图标的开关，浅色深色和紧凑模式都要正常",
+    "should_trigger": true
+  },
+  {
+    "query": "Why does my Rust app look like Deepin DTK? I'm using dtk-gpui widgets with DtkTheme — check the palette and DtkIcon usage in my settings page",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我在 gallery 里加一个新控件的演示页，补齐 a11y 名称、中英文翻译，并确认 --screenshot 下动效是静态终态",
+    "should_trigger": true
+  },
+  {
+    "query": "Use gpui-kit's Input, Dialog and Tabs components to build a form in my GPUI app, with no DTK styling",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我排查 C++ dtkwidget 里 DPushButton 的 paintEvent 绘制问题",
+    "should_trigger": false
+  },
+  {
+    "query": "Explain how to implement a custom GPUI Element with request_layout and paint",
+    "should_trigger": false
+  },
+  {
+    "query": "给这个 GPUI 应用接一个自定义的快速柔焦动画，用 cx.spawn 每帧刷新",
+    "should_trigger": false
+  }
+]
