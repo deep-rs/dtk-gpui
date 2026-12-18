@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: dtk-gpui
-Source: https://github.com/re2zero/dtk-gpui
+Source: https://github.com/deep-rs/dtk-gpui
 
 Files: *
 Copyright: 2026 re2zero <yangwu@uniontech.com>

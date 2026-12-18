@@ -4,7 +4,7 @@ Priority: optional
 Maintainer: re2zero <yangwu@uniontech.com>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.6.2
-Homepage: https://github.com/re2zero/dtk-gpui
+Homepage: https://github.com/deep-rs/dtk-gpui
 Rules-Requires-Root: no
 
 Package: gallery
