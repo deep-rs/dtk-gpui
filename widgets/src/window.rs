@@ -214,10 +214,15 @@ pub fn titlebar_icon_size_for(mode: SizeMode) -> f64 {
     crate::sizemode::titlebar_icon_size(mode)
 }
 
-/// 窗口按钮边长 = 标题栏高（`updateTitleBarSize` 把 iconSize 设为
-/// titlebarHeight×titlebarHeight，sizeHint 同值）。
+/// 窗口按钮边长 = 标题栏高（`updateTitleBarSize` 把 iconSize 设为 titlebarHeight×titlebarHeight，sizeHint 同值）。
 pub fn window_button_size_for(mode: SizeMode) -> f64 {
     titlebar_height_for(mode)
+}
+
+/// 自定义行高下的按钮边长：不超过行高（dde-file-manager 把 DTitlebar
+/// 压到 40 高，50 的按钮会溢出到下一行）。
+pub fn window_button_size_for_height(mode: SizeMode, height: f64) -> f64 {
+    window_button_size_for(mode).min(height)
 }
 
 /// 窗口圆角：最大化/全屏时为 0（DXcb 取消圆角），否则 [`WINDOW_RADIUS`]（12）。
@@ -1148,9 +1153,10 @@ impl Titlebar {
     /// 右区宽度（含按钮区）。
     pub fn right_width(&self, size_mode: SizeMode) -> f64 {
         let extra: f64 = self.right.iter().map(|(w, _)| *w).sum();
+        let height = self.height.unwrap_or_else(|| titlebar_height_for(size_mode));
         titlebar_right_width(
             self.buttons.len(),
-            window_button_size_for(size_mode),
+            window_button_size_for_height(size_mode, height),
             extra,
         )
     }
@@ -1307,7 +1313,7 @@ impl RenderOnce for Titlebar {
             });
 
         // ---- 右区：自定义控件 + 按钮组（右缘贴齐）
-        let button_size = window_button_size_for(mode);
+        let button_size = window_button_size_for_height(mode, height);
         let mut right_area = div()
             .absolute()
             .right(px(0.))

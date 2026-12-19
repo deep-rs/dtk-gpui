@@ -199,6 +199,422 @@ pub const TAB_FONT_FAMILY: &str = "Noto Sans CJK SC";
 /// 标签溢出滚动按钮宽度（QTabBar 滚动箭头；覆盖在标签条两端）。
 pub const TAB_SCROLL_BUTTON_WIDTH: f64 = 16.0;
 
+// ---------------------------------------------------------------------------
+// dde-file-manager 标题栏标签条（dfmplugin-titlebar/views/tabbar.cpp 常量）
+// ---------------------------------------------------------------------------
+
+/// 标签宽上下限（kTabMinWidth / kTabMaxWidth）：标签宽 = 条宽 / 标签数，夹在此区间。
+pub const DFM_TAB_MIN_WIDTH: f64 = 90.0;
+pub const DFM_TAB_MAX_WIDTH: f64 = 150.0;
+/// 首标签前导内缩（无翻页钮时 kLeadingSelectedInsetWithoutPaging，否则同水平内缩）。
+pub const DFM_TAB_LEADING_INSET: f64 = 10.0;
+/// 标签水平内缩（kTabHorizontalInset）：其余前导、全部尾随。
+pub const DFM_TAB_HORIZONTAL_INSET: f64 = 2.0;
+/// 选中 / 悬停底色的顶部内缩（kTabTopInset）。
+pub const DFM_TAB_TOP_INSET: f64 = 5.0;
+/// 悬停底色的底部内缩（kHoverBottomInset）。
+pub const DFM_HOVER_BOTTOM_INSET: f64 = 5.0;
+/// 分隔线高（kTabSeparatorHeight）。
+pub const DFM_TAB_SEPARATOR_HEIGHT: f64 = 16.0;
+/// 选中标签蓝色标记边长与到文字的间距（blueMarkerWidth / blueMarkerMargin）。
+pub const DFM_TAB_MARKER: f64 = 6.0;
+pub const DFM_TAB_MARKER_MARGIN: f64 = 4.0;
+/// 文字居中偏移（tabMargin：文字在视觉矩形内居中后整体右移 tabMargin / 2）。
+pub const DFM_TAB_TEXT_MARGIN: f64 = 10.0;
+/// 选中文字最小左内边距（kSelectedTabMinLeftPadding）。
+pub const DFM_SELECTED_TAB_MIN_LEFT_PADDING: f64 = 3.0;
+/// 标签内按钮：边长 / 图标边长 / 与视觉矩形右缘的间距
+/// （kItemButtonSize / kItemButtonIconSize / kItemButtonMargin）。
+pub const DFM_TAB_BUTTON_SIZE: f64 = 20.0;
+pub const DFM_TAB_BUTTON_ICON_SIZE: f64 = 14.0;
+pub const DFM_TAB_BUTTON_MARGIN: f64 = 4.0;
+/// 标签圆角（kTabCornerRadius = kSelectedTabCornerRadius）。
+pub const DFM_TAB_RADIUS: f64 = 8.0;
+/// 选中形状在标签条底接缝处向两侧外扩的圆角
+/// （titlebarwidget.cpp kSelectedTabBottomOuterRadius）。
+pub const DFM_TAB_JOIN_RADIUS: f64 = 13.0;
+/// 添加钮边长与左间距（addBtn setFixedSize(30, 30)；DTabBar AddButtonLeftMargin）。
+pub const DFM_ADD_BUTTON_SIZE: f64 = 30.0;
+pub const DFM_ADD_GAP: f64 = 10.0;
+/// 标签文字字号：dde-file-manager 未给 TabBar 设字体，沿用应用默认 14px。
+pub const DFM_TAB_FONT_SIZE: f64 = 14.0;
+
+/// 悬停底色（hoverBackgroundColor：黑 8% / 白 4%）。
+pub fn dfm_hover_bg(dark: bool) -> Hsla {
+    if dark {
+        rgba(0xFFFFFF0A).into()
+    } else {
+        rgba(0x00000014).into()
+    }
+}
+
+/// 分隔线色（separatorColor：黑 10% / 白 8%）。
+pub fn dfm_separator_color(dark: bool) -> Hsla {
+    if dark {
+        rgba(0xFFFFFF14).into()
+    } else {
+        rgba(0x0000001A).into()
+    }
+}
+
+/// 标签视觉矩形相对标签矩形的左右内缩（tabVisualRect）：首标签且无翻页钮时
+/// 前导 10，否则 2；尾随恒为 2。
+pub fn dfm_tab_insets(index: usize, has_paging: bool) -> (f64, f64) {
+    let leading = if index == 0 && !has_paging {
+        DFM_TAB_LEADING_INSET
+    } else {
+        DFM_TAB_HORIZONTAL_INSET
+    };
+    (leading, DFM_TAB_HORIZONTAL_INSET)
+}
+
+/// 悬停标签是否显示分隔线（shouldShowSeparator）：本标签与下一个都不是
+/// 选中 / 悬停态，且不是最后一个标签。
+pub fn dfm_separator_visible(
+    index: usize,
+    count: usize,
+    selected: Option<usize>,
+    hovered: Option<usize>,
+) -> bool {
+    let highlighted = |i: usize| selected == Some(i) || hovered == Some(i);
+    index + 1 < count && !highlighted(index) && !highlighted(index + 1)
+}
+
+/// DFM 标签宽（`TabBar::tabSizeHint`）：条宽 / 标签数，夹在上下限内。
+pub fn dfm_tab_width(bar_width: f64, count: usize, min: f64, max: f64) -> f64 {
+    if count == 0 {
+        return min;
+    }
+    (bar_width.max(0.0) / count as f64).clamp(min, max.max(min))
+}
+
+/// 标签文字位置（paintTabLabel）：返回 (文字 x, 省略后的文字)。坐标相对标签矩形。
+///
+/// - 文字先按「视觉矩形宽 − (tabMargin/2 + 标记)」右省略；
+/// - 在视觉矩形内居中并右移 tabMargin/2；选中时标记占住左侧，文字不得
+///   越过「视觉矩形左缘 + 3 + 标记」；
+/// - hover 关闭钮出现后，文字不得进入按钮区。
+///
+/// `measure` 给出文本 advance 宽（与绘制同字体）。
+pub fn dfm_label_layout(
+    text: &str,
+    leading: f64,
+    visual_width: f64,
+    selected: bool,
+    button_shown: bool,
+    measure: &mut dyn FnMut(&str) -> f64,
+) -> (f64, String) {
+    let marker = if selected {
+        DFM_TAB_MARKER + DFM_TAB_MARKER_MARGIN
+    } else {
+        0.0
+    };
+    let left_space = DFM_TAB_TEXT_MARGIN / 2.0 + marker;
+    let available = (visual_width.floor() - left_space).max(0.0);
+    let mut shown = elide_right(text, available, measure);
+    let min_text_x = leading.round() + DFM_SELECTED_TAB_MIN_LEFT_PADDING + marker;
+    let centered = leading + (visual_width - measure(&shown) - marker) / 2.0 + marker;
+    let text_x = if selected {
+        centered.round().max(min_text_x)
+    } else {
+        centered.round()
+    };
+    if button_shown {
+        let button_start =
+            (leading + visual_width).round() - DFM_TAB_BUTTON_MARGIN - DFM_TAB_BUTTON_SIZE;
+        if text_x + measure(&shown) > button_start {
+            shown = elide_right(text, (button_start - text_x).max(0.0), measure);
+        }
+    }
+    (text_x, shown)
+}
+
+/// `QFontMetrics::elidedText(ElideRight)`：取能连「…」一起放进 `width` 的最长
+/// 前缀；连「…」都放不下时只返回「…」（由绘制端裁切）。宽度单调，二分前缀。
+pub fn elide_right(text: &str, width: f64, measure: &mut dyn FnMut(&str) -> f64) -> String {
+    if measure(text) <= width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut low, mut high) = (0usize, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+        if measure(&candidate) <= width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let mut out: String = chars[..low].iter().collect();
+    out.push('…');
+    out
+}
+
+/// 选中标签形状（titlebarwidget.cpp paintEvent 的 `selectedPath`，裁到标签条底）：
+/// 顶角半径 8、顶部内缩 5，两侧直落到接缝上方 13px 处再向外扩 13px 汇入接缝线。
+/// 形状画在所有标签之下（原版由父级 TitleBarWidget 先画）。
+fn dfm_selected_shape(
+    rect: (f64, f64),
+    index: usize,
+    has_paging: bool,
+    color: Hsla,
+) -> gpui_kit::AnyElement {
+    let (x, w) = rect;
+    let (leading, trailing) = dfm_tab_insets(index, has_paging);
+    let top = px(DFM_TAB_TOP_INSET as f32);
+    let radius = px(DFM_TAB_RADIUS as f32);
+    let flare = px(DFM_TAB_JOIN_RADIUS as f32);
+    gpui_kit::canvas(
+        move |_, _, _| (),
+        move |bounds, _, window, _| {
+            let left = bounds.origin.x + px(leading as f32);
+            let right = bounds.origin.x + bounds.size.width - px(trailing as f32);
+            let top_y = bounds.origin.y + top;
+            let join = bounds.origin.y + bounds.size.height;
+            let mut path = gpui_kit::PathBuilder::fill();
+            path.move_to(gpui_kit::point(left - flare, join));
+            path.curve_to(
+                gpui_kit::point(left, join - flare),
+                gpui_kit::point(left, join),
+            );
+            path.line_to(gpui_kit::point(left, top_y + radius));
+            path.curve_to(
+                gpui_kit::point(left + radius, top_y),
+                gpui_kit::point(left, top_y),
+            );
+            path.line_to(gpui_kit::point(right - radius, top_y));
+            path.curve_to(
+                gpui_kit::point(right, top_y + radius),
+                gpui_kit::point(right, top_y),
+            );
+            path.line_to(gpui_kit::point(right, join - flare));
+            path.curve_to(
+                gpui_kit::point(right + flare, join),
+                gpui_kit::point(right, join),
+            );
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .left(px(x as f32))
+    .top(px(0.))
+    .w(px(w as f32))
+    .h_full()
+    .into_any_element()
+}
+
+/// [`dfm_tab`] 的入参。
+struct DfmTab<'a> {
+    id: &'a ElementId,
+    index: usize,
+    count: usize,
+    /// 标签矩形 (x, 宽)：相对标签条，已含滚动偏移。
+    rect: (f64, f64),
+    /// 标签条高。
+    bar_height: f64,
+    has_paging: bool,
+    selected: Option<usize>,
+    hovered: Option<usize>,
+    dragged: bool,
+    label: &'a str,
+    /// hover 关闭钮是否可用（条级与标签级 `closable`）。
+    closable: bool,
+    text_color: Hsla,
+    highlight: Hsla,
+    separator: Hsla,
+    hover_bg: Hsla,
+    family: SharedString,
+    font_px: f64,
+    state: &'a Entity<TabBarState>,
+    on_close: Option<&'a Rc<dyn Fn(&usize, &mut Window, &mut App)>>,
+}
+
+/// dde-file-manager 标题栏的单个标签（`TabBarPrivate::paintTabBackground` /
+/// `paintTabLabel` / `paintTabItemButton`）。选中形状不在这里画（见
+/// [`dfm_selected_shape`]）。
+fn dfm_tab(t: DfmTab<'_>, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+    let (x, w) = t.rect;
+    let is_sel = t.selected == Some(t.index);
+    let is_hover = t.hovered == Some(t.index);
+    let (leading, trailing) = dfm_tab_insets(t.index, t.has_paging);
+    let visual_w = (w - leading - trailing).max(0.0);
+    let h = t.bar_height;
+    let font_px = t.font_px;
+    let family = t.family;
+    let mut measure = |text: &str| measure_text_width(window, text, &family, font_px);
+    let button_shown = t.closable && is_hover;
+    let (text_x, shown) =
+        dfm_label_layout(t.label, leading, visual_w, is_sel, button_shown, &mut measure);
+
+    let index = t.index;
+    let state_hover = t.state.clone();
+    let mut el = div()
+        .id(child_id(t.id, SharedString::from(format!("tab-{index}"))))
+        .a11y_role(a11y::Role::Tab)
+        .a11y_id(a11y::id("tab", &format!("{}-tab-{index}", t.id)))
+        .a11y_label(t.label.to_owned())
+        .a11y_selected(is_sel)
+        .aria_position_in_set(index + 1)
+        .aria_size_of_set(t.count)
+        .absolute()
+        .left(px(x as f32))
+        .top(px(0.))
+        .w(px(w as f32))
+        .h(px(h as f32))
+        .cursor_pointer()
+        .when(t.dragged, |d| d.opacity(0.65))
+        .on_hover(move |hovered_now: &bool, _, cx| {
+            state_hover.update(cx, |s, cx| {
+                let next = if *hovered_now { Some(index) } else { None };
+                let changed = match (s.hovered, next) {
+                    (Some(a), Some(b)) => a != b,
+                    (None, None) => false,
+                    _ => true,
+                };
+                if changed {
+                    s.hovered = next;
+                    cx.notify();
+                }
+            });
+        });
+
+    // 悬停底色：视觉矩形 (顶缩 5, 底缩 5)，圆角 8。
+    if is_hover && !is_sel {
+        let top = DFM_TAB_TOP_INSET;
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(leading as f32))
+                .top(px(top as f32))
+                .w(px(visual_w as f32))
+                .h(px((h - top - DFM_HOVER_BOTTOM_INSET).max(0.0) as f32))
+                .rounded(px(DFM_TAB_RADIUS as f32))
+                .bg(t.hover_bg),
+        );
+    }
+
+    // 分隔线：标签矩形右缘，垂直居中 16 高。
+    if dfm_separator_visible(index, t.count, t.selected, t.hovered) {
+        let sep_y = (h - DFM_TAB_SEPARATOR_HEIGHT) / 2.0;
+        el = el.child(
+            div()
+                .absolute()
+                .left(px((x + w - 1.0) as f32))
+                .top(px(sep_y as f32))
+                .w(px(1.))
+                .h(px(DFM_TAB_SEPARATOR_HEIGHT as f32))
+                .bg(t.separator),
+        );
+    }
+
+    // 选中标记：文字左侧 6×6 圆角 1 的强调色方块。
+    if is_sel {
+        let marker_x = text_x - DFM_TAB_MARKER - DFM_TAB_MARKER_MARGIN;
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(marker_x as f32))
+                .top(px(((h - DFM_TAB_MARKER) / 2.0) as f32))
+                .size(px(DFM_TAB_MARKER as f32))
+                .rounded(px(1.))
+                .bg(t.highlight),
+        );
+    }
+
+    // 文字：字体行盒在标签矩形内垂直居中。
+    el = el.child(
+        div()
+            .absolute()
+            .left(px(text_x as f32))
+            .top(px(0.))
+            .bottom(px(0.))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .text_size(px(font_px as f32))
+            .text_color(t.text_color)
+            .child(shown),
+    );
+
+    // 关闭钮（`dfm_close`：16 网格上 2.59..13.90 的细叉）：20×20，hover 时
+    // 10% 底色圆。
+    if button_shown {
+        let btn_x = (leading + visual_w).round() - DFM_TAB_BUTTON_MARGIN - DFM_TAB_BUTTON_SIZE;
+        let btn_y = (h - DFM_TAB_BUTTON_SIZE) / 2.0;
+        let btn_id = child_id(t.id, SharedString::from(format!("close-{index}")));
+        let btn_hover_id = btn_id.clone();
+        let btn_hovered = crate::flags::read_flag(&btn_id, "hover", cx);
+        let circle: Hsla = if cx.dtk_is_dark() {
+            rgba(0xFFFFFF1A).into()
+        } else {
+            rgba(0x0000001A).into()
+        };
+        let state_close = t.state.clone();
+        let on_close = t.on_close.cloned();
+        let glyph = px(DFM_TAB_BUTTON_ICON_SIZE as f32);
+        let ink = t.text_color;
+        el = el.child(
+            div()
+                .id(btn_id)
+                .a11y_role(a11y::Role::Button)
+                .a11y_id(a11y::id("tab", &format!("{}-close-{index}", t.id)))
+                .a11y_label(a11y::label(a11y::KEY_TAB_CLOSE))
+                .absolute()
+                .left(px(btn_x as f32))
+                .top(px(btn_y as f32))
+                .size(px(DFM_TAB_BUTTON_SIZE as f32))
+                .rounded_full()
+                .when(btn_hovered, |d| d.bg(circle))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_hover(move |entered: &bool, window, cx| {
+                    crate::flags::set_flag(&btn_hover_id, "hover", *entered, window, cx);
+                })
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    if let Some(cb) = on_close.as_ref() {
+                        cb(&index, window, cx);
+                    } else {
+                        state_close.update(cx, |s, cx| {
+                            s.remove_tab(index);
+                            cx.notify();
+                        });
+                    }
+                })
+                .child(
+                    gpui_kit::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            // 2.58578644 / 16 × 14 ≈ 2.26；线宽 0.9 × 14 / 16 ≈ 0.79。
+                            let inset = px(2.26);
+                            let (x0, y0) = (bounds.origin.x + inset, bounds.origin.y + inset);
+                            let (x1, y1) = (
+                                bounds.origin.x + glyph - inset,
+                                bounds.origin.y + glyph - inset,
+                            );
+                            let mut path = gpui_kit::PathBuilder::stroke(px(0.79));
+                            path.move_to(gpui_kit::point(x0, y0));
+                            path.line_to(gpui_kit::point(x1, y1));
+                            path.move_to(gpui_kit::point(x1, y0));
+                            path.line_to(gpui_kit::point(x0, y1));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, ink);
+                            }
+                        },
+                    )
+                    .w(glyph)
+                    .h(glyph),
+                ),
+        );
+    }
+    el.into_any_element()
+}
+
 /// 拖入遮罩/闪烁色（dtabbar.cpp maskColor = flashColor = QColor(0,0,255,125)）。
 pub fn tab_mask_color() -> Hsla {
     rgba(0x0000FF7D).into()
@@ -214,6 +630,9 @@ pub enum TabBarStyle {
     /// 既有 DTabBar（chameleon CE_TabBarTab）观感——T18 基础版，默认。
     #[default]
     Dtk,
+    /// dde-file-manager 标题栏标签条（dfmplugin-titlebar/views/tabbar.cpp）：
+    /// 等宽标签、白底带外扩接缝的选中形状、蓝色方块标记、hover 关闭钮。
+    Dfm,
     /// 胶囊（=1）：选中「底部两侧外扩 14px、圆角 7」的盖形，hover 顶圆角块。
     Capsule,
     /// Pivot 生长（=2）：底部 24×3 指示条在新选中处从中心展开（300ms 线性）。
@@ -1048,6 +1467,10 @@ pub struct TabBarState {
     /// 由 `TabBar::min_tab_width` / `max_tab_width` 每帧写入）。
     min_tab_width: f64,
     max_tab_width: f64,
+    /// DFM 样式：标签等宽（条宽 / 标签数夹在上下限内，`TabBar::tabSizeHint`）。
+    equal_tabs: bool,
+    /// 标签文字字号（Dtk 16 / DFM 14；由 `TabBar` 每帧写入）。
+    font_px: f64,
     /// 标签溢出时的横向滚动偏移（QTabBar `usesScrollButtons`；0=最左）。
     scroll_offset: f64,
     /// 溢出时两端滚动按钮占用的内缩（16px；无溢出为 0）。
@@ -1082,6 +1505,8 @@ impl TabBarState {
             bounds: (0.0, 0.0, 0.0, 0.0),
             min_tab_width: 0.0,
             max_tab_width: f64::INFINITY,
+            equal_tabs: false,
+            font_px: TAB_FONT_SIZE,
             scroll_offset: 0.0,
             scroll_inset: 0.0,
             fluent_anim_from: None,
@@ -1366,25 +1791,34 @@ impl TabBarState {
         // T7：字体族来自主题 FontConfig（系统字体时度量/渲染同源为
         // ".SystemUIFont"），不再硬编码 Noto。
         let family = cx.dtk_font().effective_family();
+        let font_px = self.font_px;
         let texts: Vec<f64> = self
             .tabs
             .iter()
-            .map(|t| measure_text_width(window, &t.label, &family, TAB_FONT_SIZE))
+            .map(|t| measure_text_width(window, &t.label, &family, font_px))
             .collect();
         let min = self.min_tab_width.max(0.0);
         let max = self.max_tab_width.max(min);
-        let widths = self
-            .tabs
-            .iter()
-            .zip(texts.iter())
-            .map(|(t, &text)| {
-                let icon_size = t
-                    .icon
-                    .as_ref()
-                    .map(|_| t.icon_size.unwrap_or(TAB_ICON_SIZE));
-                tab_width_for_icon(mode, text, closable && t.closable, icon_size).clamp(min, max)
-            })
-            .collect();
+        let widths = if self.equal_tabs && !self.tabs.is_empty() {
+            // DFM `tabSizeHint`：标签宽 = 条宽 / 标签数，夹在上下限内。
+            vec![
+                dfm_tab_width(f64::from(self.bounds.2), self.tabs.len(), min, max);
+                self.tabs.len()
+            ]
+        } else {
+            self.tabs
+                .iter()
+                .zip(texts.iter())
+                .map(|(t, &text)| {
+                    let icon_size = t
+                        .icon
+                        .as_ref()
+                        .map(|_| t.icon_size.unwrap_or(TAB_ICON_SIZE));
+                    tab_width_for_icon(mode, text, closable && t.closable, icon_size)
+                        .clamp(min, max)
+                })
+                .collect()
+        };
         (texts, widths)
     }
 }
@@ -1444,6 +1878,14 @@ impl TabBar {
     /// Fluent 档不含关闭钮/添加钮/拖拽重排，点击即选中）。
     pub fn style(mut self, style: TabBarStyle) -> Self {
         self.style = style;
+        // DFM 标签宽夹在 90..150（tabSizeHint）；调用方显式设置过则尊重。
+        if style == TabBarStyle::Dfm
+            && self.min_tab_width == 0.0
+            && self.max_tab_width.is_infinite()
+        {
+            self.min_tab_width = DFM_TAB_MIN_WIDTH;
+            self.max_tab_width = DFM_TAB_MAX_WIDTH;
+        }
         self
     }
 
@@ -1521,7 +1963,9 @@ impl TabBar {
 
 impl RenderOnce for TabBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.style != TabBarStyle::Dtk {
+        // DFM 标签条沿用 Dtk 的状态机与交互（拖拽 / 滚动 / 闪烁），只换观感。
+        let dfm = self.style == TabBarStyle::Dfm;
+        if self.style != TabBarStyle::Dtk && !dfm {
             return self.render_fluent(window, cx);
         }
         let p = cx.dtk_palette().clone();
@@ -1532,15 +1976,26 @@ impl RenderOnce for TabBar {
         let closable = self.closable;
         let movable = self.movable;
         let bar_a11y_id = a11y::id("tab_bar", &id.to_string());
-
-        let (current_min, current_max) = {
-            let snapshot = state.read(cx);
-            (snapshot.min_tab_width, snapshot.max_tab_width)
+        let font_px = if dfm {
+            DFM_TAB_FONT_SIZE
+        } else {
+            TAB_FONT_SIZE
         };
-        if current_min != self.min_tab_width || current_max != self.max_tab_width {
+
+        let out_of_sync = {
+            let snapshot = state.read(cx);
+            snapshot.min_tab_width != self.min_tab_width
+                || snapshot.max_tab_width != self.max_tab_width
+                || snapshot.equal_tabs != dfm
+                || snapshot.font_px != font_px
+        };
+        if out_of_sync {
+            let (min, max) = (self.min_tab_width, self.max_tab_width);
             state.update(cx, |s, _| {
-                s.min_tab_width = self.min_tab_width;
-                s.max_tab_width = self.max_tab_width;
+                s.min_tab_width = min;
+                s.max_tab_width = max;
+                s.equal_tabs = dfm;
+                s.font_px = font_px;
             });
         }
         let snapshot = state.read(cx);
@@ -1550,8 +2005,13 @@ impl RenderOnce for TabBar {
         let selected = snapshot.current();
         // 滚动视口：选中标签始终完整可见（切换/插入/关闭后自动归位）。
         let bar_width = f64::from(snapshot.bounds.2);
+        let (add_gap, add_side) = if dfm {
+            (DFM_ADD_GAP, DFM_ADD_BUTTON_SIZE)
+        } else {
+            (TAB_ADD_GAP, TAB_ADD_BUTTON_SIZE)
+        };
         let add_width = if self.add_button {
-            TAB_ADD_GAP + TAB_ADD_BUTTON_SIZE
+            add_gap + add_side
         } else {
             0.0
         };
@@ -1604,12 +2064,33 @@ impl RenderOnce for TabBar {
             });
         }
 
-        let radius = frame_radius_for(mode);
-        let text_color = p.window_text().to_hsla();
-        let selected_text = p.highlighted_text().to_hsla();
-        let selected_bg = p.highlight().to_hsla();
+        let radius = if dfm {
+            DFM_TAB_RADIUS
+        } else {
+            frame_radius_for(mode)
+        };
+        let text_color = if dfm {
+            p.text().to_hsla()
+        } else {
+            p.window_text().to_hsla()
+        };
+        // DFM：选中标签是 Base 色形状，文字保持 Text 色（不再反色）。
+        let selected_text = if dfm {
+            text_color
+        } else {
+            p.highlighted_text().to_hsla()
+        };
+        let selected_bg = if dfm {
+            p.base().to_hsla()
+        } else {
+            p.highlight().to_hsla()
+        };
         let normal_bg = p.item_background().to_hsla();
-        let hover_bg = p.obvious_background().to_hsla();
+        let hover_bg = if dfm {
+            dfm_hover_bg(dark)
+        } else {
+            p.obvious_background().to_hsla()
+        };
         // 添加钮 = DIconButton → chameleon PE_PanelButtonCommand：36×36 圆角 8 的
         // Light→Dark 竖向渐变 + 1px FrameBorder（hover/press 不改色）。
         let add_bg = linear_gradient(
@@ -1656,7 +2137,7 @@ impl RenderOnce for TabBar {
 
         // ---- 动效模式：选中底交给独立指示条（可在标签间滑动）；截图 /
         // reduce_motion 下保留每个标签自绘选中底的静态路径，保证像素回归不变。
-        let selection_rect = if cx.reduce_motion() {
+        let selection_rect = if cx.reduce_motion() || dfm {
             None
         } else {
             selected.and_then(|i| {
@@ -1668,7 +2149,20 @@ impl RenderOnce for TabBar {
         };
         let use_indicator = selection_rect.is_some();
 
+        // DFM：选中形状先于所有标签绘制（原版由父级 TitleBarWidget 在 paintEvent 里画）。
+        let has_paging = overflow && arrow_zone;
+        let mut dfm_selection: Vec<gpui_kit::AnyElement> = Vec::new();
+        if dfm {
+            if let Some(i) = selected {
+                if let Some(&rect) = positions.get(i) {
+                    dfm_selection.push(dfm_selected_shape(rect, i, has_paging, selected_bg));
+                }
+            }
+        }
+
         let mut tabs: Vec<gpui_kit::AnyElement> = Vec::new();
+        let dfm_family = cx.dtk_font().effective_family();
+        let separator_color = dfm_separator_color(dark);
         for i in 0..tab_data.len() {
             let (x, w) = positions[i];
             let (px_, py_, pw_, ph_) = tab_paint_rect_for(mode, (x, w));
@@ -1676,6 +2170,34 @@ impl RenderOnce for TabBar {
             let is_hover = hovered == Some(i);
             let is_dragged = drag.map(|p| p.index == i).unwrap_or(false);
             let tab = tab_data[i].clone();
+            if dfm {
+                tabs.push(dfm_tab(
+                    DfmTab {
+                        id: &id,
+                        index: i,
+                        count: tab_data.len(),
+                        rect: (x, w),
+                        bar_height: crate::sizemode::tab_bar_height(mode),
+                        has_paging,
+                        selected,
+                        hovered,
+                        dragged: is_dragged,
+                        label: &tab.label,
+                        closable: closable && tab.closable,
+                        text_color,
+                        highlight: p.highlight().to_hsla(),
+                        separator: separator_color,
+                        hover_bg,
+                        family: dfm_family.clone(),
+                        font_px,
+                        state: &state,
+                        on_close: self.on_close.as_ref(),
+                    },
+                    window,
+                    cx,
+                ));
+                continue;
+            }
             let (label, icon, tab_closable) = (tab.label.clone(), tab.icon.clone(), tab.closable);
             let tab_a11y_id = a11y::id("tab", &format!("{}-tab-{i}", id));
             let tab_a11y_label = label.clone();
@@ -1910,30 +2432,55 @@ impl RenderOnce for TabBar {
         // ---- 添加钮：36×36 @ (tabs_end + 10, 2)，圆角 8 的 Light→Dark 渐变 +
         // 1px FrameBorder（chameleon PE_PanelButtonCommand；hover/press 不改底色）。
         // 紧凑模式下标签条只有 32 高：按钮钳到条内，否则底部被 overflow 裁掉。
-        let add_size = TAB_ADD_BUTTON_SIZE.min(crate::sizemode::tab_bar_height(mode) - TAB_ADD_TOP);
+        // DFM：30×30 垂直居中的扁平米按钮（paintTabButton：hover 10% / 按下 20%）。
+        let bar_height = crate::sizemode::tab_bar_height(mode);
+        let add_side = if dfm {
+            DFM_ADD_BUTTON_SIZE
+        } else {
+            TAB_ADD_BUTTON_SIZE
+        };
+        let add_size = add_side.min(bar_height - TAB_ADD_TOP);
         let mut add: Option<gpui_kit::AnyElement> = None;
         if self.add_button {
-            let add_x = inset + tabs_end + TAB_ADD_GAP - scroll_offset;
+            let add_x = inset + tabs_end + add_gap - scroll_offset;
+            let add_top = if dfm {
+                ((bar_height - add_size) / 2.0).max(0.0)
+            } else {
+                TAB_ADD_TOP
+            };
             let state_add = state.clone();
             let on_add = self.on_add.clone();
-            add = Some(
-                div()
-                    .id(child_id(&id, "add"))
-                    .a11y_role(a11y::Role::Button)
-                    .a11y_id(a11y::id("tab_bar", "add"))
-                    .a11y_label(a11y::label(a11y::KEY_TAB_ADD))
-                    .absolute()
-                    .left(px(add_x as f32))
-                    .top(px(TAB_ADD_TOP as f32))
-                    .w(px(add_size as f32))
-                    .h(px(add_size as f32))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius as f32))
+            let mut button = div()
+                .id(child_id(&id, "add"))
+                .a11y_role(a11y::Role::Button)
+                .a11y_id(a11y::id("tab_bar", "add"))
+                .a11y_label(a11y::label(a11y::KEY_TAB_ADD))
+                .absolute()
+                .left(px(add_x as f32))
+                .top(px(add_top as f32))
+                .w(px(add_size as f32))
+                .h(px(add_size as f32))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius as f32));
+            if dfm {
+                let (hover, press): (Hsla, Hsla) = if dark {
+                    (rgba(0xFFFFFF1A).into(), rgba(0xFFFFFF33).into())
+                } else {
+                    (rgba(0x0000001A).into(), rgba(0x00000033).into())
+                };
+                button = button
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(press));
+            } else {
+                button = button
                     .border_1()
                     .border_color(add_border)
-                    .bg(add_bg.clone())
+                    .bg(add_bg.clone());
+            }
+            add = Some(
+                button
                     .cursor_pointer()
                     .on_click(move |_: &ClickEvent, window, cx| {
                         if let Some(cb) = on_add.as_ref() {
@@ -2083,11 +2630,12 @@ impl RenderOnce for TabBar {
             .a11y_id(bar_a11y_id)
             .a11y_label(a11y::label(a11y::KEY_TAB_BAR))
             .relative()
-            .h(px(crate::sizemode::tab_bar_height(mode) as f32))
+            .h(px(bar_height as f32))
             .w_full()
-            .bg(p.window().to_hsla())
+            // DFM 标签条透明：条底色与顶部叠色由标题栏容器负责。
+            .when(!dfm, |d| d.bg(p.window().to_hsla()))
             .overflow_hidden()
-            .text_size(px(TAB_FONT_SIZE as f32))
+            .text_size(px(font_px as f32))
             .font_family(cx.dtk_font().effective_family())
             .child(
                 gpui_kit::canvas(
@@ -2241,6 +2789,7 @@ impl RenderOnce for TabBar {
                 },
             )
             .children(selection_indicator)
+            .children(dfm_selection)
             .children(tabs)
             .children(flashes)
             .children(add)
@@ -2990,6 +3539,82 @@ mod tests {
             109.0
         );
         assert_eq!(tab_width_for_icon(SizeMode::Normal, 21.0, true, None), 81.0);
+    }
+
+    #[test]
+    fn dfm_tab_insets_and_separators_follow_tabbar_cpp() {
+        assert_eq!(dfm_tab_insets(0, false), (10.0, 2.0));
+        assert_eq!(dfm_tab_insets(0, true), (2.0, 2.0));
+        assert_eq!(dfm_tab_insets(2, false), (2.0, 2.0));
+        // 末标签无分隔线；本标签或下一个被选中 / 悬停时也不画。
+        assert!(dfm_separator_visible(0, 3, Some(2), None));
+        assert!(!dfm_separator_visible(2, 3, Some(0), None));
+        assert!(!dfm_separator_visible(1, 3, Some(2), None));
+        assert!(!dfm_separator_visible(1, 3, Some(0), Some(2)));
+        assert!(!dfm_separator_visible(0, 3, None, Some(0)));
+    }
+
+    #[test]
+    fn dfm_tab_width_shares_the_bar_and_clamps() {
+        assert_eq!(dfm_tab_width(300.0, 2, 90.0, 150.0), 150.0);
+        assert_eq!(dfm_tab_width(200.0, 2, 90.0, 150.0), 100.0);
+        assert_eq!(dfm_tab_width(100.0, 4, 90.0, 150.0), 90.0);
+        assert_eq!(dfm_tab_width(120.0, 0, 90.0, 150.0), 90.0);
+    }
+
+    #[test]
+    fn dfm_label_layout_follows_paint_tab_label() {
+        // 等宽字体：每个字符（含「…」）10px。
+        let mut measure = |text: &str| text.chars().count() as f64 * 10.0;
+        // 未选中：视觉矩形内居中并右移 tabMargin/2 → 2 + (138 − 30) / 2 + 5 = 56。
+        assert_eq!(
+            dfm_label_layout("主目录", 2.0, 138.0, false, false, &mut measure),
+            (56.0, "主目录".to_owned())
+        );
+        // 选中：标记占住左侧 10 → 2 + (138 − 30 − 10) / 2 + 10 = 61。
+        assert_eq!(
+            dfm_label_layout("主目录", 2.0, 138.0, true, false, &mut measure),
+            (61.0, "主目录".to_owned())
+        );
+        // 居中位置落进标记区时不越过：不小于 视觉左缘 + 3 + 10。
+        // 视觉宽 20：可用 5 只放得下「…」，居中位 12 被钳到 15。
+        assert_eq!(
+            dfm_label_layout("ab", 2.0, 20.0, true, false, &mut measure),
+            (15.0, "…".to_owned())
+        );
+        // 右省略：可用宽 = floor(视觉宽) − 5 − 标记。
+        let long = "a".repeat(20);
+        assert_eq!(
+            dfm_label_layout(&long, 2.0, 138.0, false, false, &mut measure).1,
+            format!("{}…", "a".repeat(12))
+        );
+        assert_eq!(
+            dfm_label_layout(&long, 2.0, 138.0, true, false, &mut measure).1,
+            format!("{}…", "a".repeat(11))
+        );
+        // 悬停关闭钮出现后文字不得进入按钮区：按钮起点 = 2 + 138 − 4 − 20 = 116，
+        // 居中后的文字 x = 6，可用 110 → 10 个字符 + 「…」。
+        let (x, shown) = dfm_label_layout(&long, 2.0, 138.0, false, true, &mut measure);
+        assert_eq!((x, shown), (6.0, format!("{}…", "a".repeat(10))));
+    }
+
+    #[test]
+    fn elide_right_keeps_longest_prefix_that_fits_with_ellipsis() {
+        let mut measure = |text: &str| text.chars().count() as f64 * 10.0;
+        assert_eq!(elide_right("abc", 30.0, &mut measure), "abc");
+        assert_eq!(elide_right("abcdef", 45.0, &mut measure), "abc…");
+        // 连「…」都放不下：只返回「…」。
+        assert_eq!(elide_right("abcdef", 5.0, &mut measure), "…");
+        assert_eq!(elide_right("abcdef", 0.0, &mut measure), "…");
+    }
+
+    #[test]
+    fn dfm_hover_and_separator_colors_follow_tabbar_cpp() {
+        let near = |a: f32, expected: f32| assert!((a - expected).abs() < 1e-6, "{a} != {expected}");
+        near(dfm_hover_bg(false).a, 20.0 / 255.0);
+        near(dfm_hover_bg(true).a, 10.0 / 255.0);
+        near(dfm_separator_color(false).a, 26.0 / 255.0);
+        near(dfm_separator_color(true).a, 20.0 / 255.0);
     }
 
     #[test]

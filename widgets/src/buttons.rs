@@ -640,12 +640,20 @@ impl RenderOnce for IconButton {
 // ---------------------------------------------------------------------------
 
 /// `DToolButton`：工具条按钮，静止态透明，hover/press 叠 Button 角色特征色。
+///
+/// 可选：仅图标（`icon_only`，不渲染文字）、固定尺寸（`size`，覆盖 39 高与
+/// 水平内边距，对应 `setFixedSize`）、选中态（`checked` = `State_On`：图标与
+/// 文字用 Highlight 色，chameleon `CE_ToolButtonLabel` 的画笔分支，不画常驻底色）。
 #[derive(Clone, gpui_kit::IntoElement)]
 pub struct ToolButton {
     id: ElementId,
     label: SharedString,
     icon: Option<DtkIcon>,
     disabled: bool,
+    icon_only: bool,
+    size: Option<(f64, f64)>,
+    icon_size: Option<Pixels>,
+    checked: bool,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
 }
 
@@ -656,6 +664,10 @@ impl ToolButton {
             label: label.into(),
             icon: None,
             disabled: false,
+            icon_only: false,
+            size: None,
+            icon_size: None,
+            checked: false,
             on_click: None,
         }
     }
@@ -667,6 +679,30 @@ impl ToolButton {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// 仅显示图标（`Qt::ToolButtonIconOnly`）；`label` 仍作无障碍名称。
+    pub fn icon_only(mut self, icon_only: bool) -> Self {
+        self.icon_only = icon_only;
+        self
+    }
+
+    /// 固定宽高（`setFixedSize`）：不再使用 39 高与水平内边距。
+    pub fn size(mut self, width: f64, height: f64) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+
+    /// 图标渲染尺寸；缺省为水平内边距的 1.6 倍。
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = Some(size);
+        self
+    }
+
+    /// 选中态（checkable 按钮的 `State_On`）。
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
         self
     }
 
@@ -691,8 +727,16 @@ impl RenderOnce for ToolButton {
             (fg(BrushState::Normal), fg(BrushState::Hover), fg(BrushState::Press));
         let (hover_bg, press_bg) = (bg(BrushState::Hover), bg(BrushState::Press));
         let disabled_fg = disabled_color(p.button_text(), p.window(), dark);
+        // State_On：画笔取 Highlight（图标与文字同色）。
+        let on_fg = highlight.to_hsla();
         let a11y_id = a11y::id("tool_button", &self.id.to_string());
         let label = self.label.clone();
+        let icon_only = self.icon_only;
+        let size = self.size;
+        let icon_px = self
+            .icon_size
+            .unwrap_or(px((f64::from(px_pad) * 1.6) as f32));
+        let checked = self.checked;
         let ripple = PressRipple::new(
             child_id(&self.id, "press-ink"),
             window,
@@ -713,16 +757,21 @@ impl RenderOnce for ToolButton {
             .items_center()
             .justify_center()
             .gap(px(6.))
-            // T37：DToolButton sizeHint 116×39（探针实测），比普通按钮高 3
-            .h(px(39.0))
-            .px(px_pad)
+            .flex_shrink_0()
             .rounded(radius)
             .text_size(px(16.))
+            .when_some(size, |d, (width, height)| {
+                d.w(px(width as f32)).h(px(height as f32)).px(px(0.))
+            })
+            .when(size.is_none(), |d| {
+                // T37：DToolButton sizeHint 116×39（探针实测），比普通按钮高 3
+                d.h(px(39.0)).px(px_pad)
+            })
             .when(self.disabled, |d| {
                 d.text_color(disabled_fg.to_hsla()).cursor_default()
             })
             .when(!self.disabled, |d| {
-                d.text_color(normal_fg.to_hsla())
+                d.text_color(if checked { on_fg } else { normal_fg.to_hsla() })
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg.to_hsla()).text_color(hover_fg.to_hsla()))
                     .active(move |s| s.bg(press_bg.to_hsla()).text_color(press_fg.to_hsla()))
@@ -732,11 +781,10 @@ impl RenderOnce for ToolButton {
                     })
             })
             .children(self.icon.map(|icon| {
-                icon.color(normal_fg.to_hsla())
-                    .size(px((f64::from(px_pad) * 1.6) as f32))
-                    .into_any_element()
+                let color = if checked { on_fg } else { normal_fg.to_hsla() };
+                icon.color(color).size(icon_px).into_any_element()
             }))
-            .child(self.label)
+            .when(!icon_only, |d| d.child(label))
             .child(ripple_layer)
     }
 }
