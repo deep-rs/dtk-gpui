@@ -597,8 +597,9 @@ pub use progress::{
 pub use buttons::{
     BrushRole, BrushState, ButtonBox, ButtonBoxButton, ButtonColors, ButtonGlyph, ButtonKind,
     CommandLinkButton, FloatingButton, IconButton, PushButton, SuggestButton, ToolButton,
-    WarningButton, button_box_alphas, button_geometry, button_minimized_size_for, disabled_color,
-    frame_radius_for, generated_brush, resolve_button_colors,
+    ToolButtonStyle, WarningButton, button_box_alphas, button_geometry,
+    button_minimized_size_for, disabled_color, frame_radius_for, generated_brush,
+    resolve_button_colors, tool_button_checked_bg, tool_button_overlay_bg,
 };
 pub use colorpicker::{
     checker_cell_blank, checker_color, flyout_shadow_layers, flyout_stroke_color,

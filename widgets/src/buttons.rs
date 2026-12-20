@@ -639,11 +639,39 @@ impl RenderOnce for IconButton {
 // ToolButton（DToolButton）
 // ---------------------------------------------------------------------------
 
+/// `DToolButton` 外观（`ToolButton::style`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolButtonStyle {
+    /// DTK `DToolButton` 原版（默认）：hover/press 用 chameleon 生成的 Button 色。
+    #[default]
+    Dtk,
+    /// dde-file-manager `CustomDToolButton`（6.6.16）：未选中 hover/press 用
+    /// 10% / 20% 叠加色；checked 铺常驻圆角底（浅色黑 10%、深色黑 30%），
+    /// 图标与文字仍用 Highlight（`State_On`）。
+    Dfm,
+}
+
+/// `CustomDToolButton` hover / press 的调色板 Button 覆盖色（6.6.16）：
+/// 浅色黑 α26 / α51，深色白 α26 / α51。
+pub fn tool_button_overlay_bg(dark: bool, pressed: bool) -> DtkColor {
+    let (r, g, b) = if dark { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
+    let alpha = if pressed { 51.0 } else { 26.0 };
+    DtkColor::rgba(r, g, b, alpha / 255.0)
+}
+
+/// `CustomDToolButton` checked 常驻底（6.6.16 paintEvent）：浅色 QColor(0,0,0,26)，
+/// 深色 QColor(0,0,0,76)。
+pub fn tool_button_checked_bg(dark: bool) -> DtkColor {
+    let alpha = if dark { 76.0 } else { 26.0 };
+    DtkColor::rgba(0.0, 0.0, 0.0, alpha / 255.0)
+}
+
 /// `DToolButton`：工具条按钮，静止态透明，hover/press 叠 Button 角色特征色。
 ///
 /// 可选：仅图标（`icon_only`，不渲染文字）、固定尺寸（`size`，覆盖 39 高与
 /// 水平内边距，对应 `setFixedSize`）、选中态（`checked` = `State_On`：图标与
-/// 文字用 Highlight 色，chameleon `CE_ToolButtonLabel` 的画笔分支，不画常驻底色）。
+/// 文字用 Highlight 色，chameleon `CE_ToolButtonLabel` 的画笔分支）、外观
+/// （`style`；`Dfm` 对应 dde-file-manager 的 `CustomDToolButton`）。
 #[derive(Clone, gpui_kit::IntoElement)]
 pub struct ToolButton {
     id: ElementId,
@@ -654,6 +682,7 @@ pub struct ToolButton {
     size: Option<(f64, f64)>,
     icon_size: Option<Pixels>,
     checked: bool,
+    style: ToolButtonStyle,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
 }
 
@@ -668,6 +697,7 @@ impl ToolButton {
             size: None,
             icon_size: None,
             checked: false,
+            style: ToolButtonStyle::Dtk,
             on_click: None,
         }
     }
@@ -706,6 +736,12 @@ impl ToolButton {
         self
     }
 
+    /// 外观：DTK 默认 / dde-file-manager `CustomDToolButton`（见 [`ToolButtonStyle`]）。
+    pub fn style(mut self, style: ToolButtonStyle) -> Self {
+        self.style = style;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -725,10 +761,22 @@ impl RenderOnce for ToolButton {
         let (_h, radius, px_pad) = button_geometry(cx);
         let (normal_fg, hover_fg, press_fg) =
             (fg(BrushState::Normal), fg(BrushState::Hover), fg(BrushState::Press));
-        let (hover_bg, press_bg) = (bg(BrushState::Hover), bg(BrushState::Press));
+        let (hover_bg, press_bg) = match self.style {
+            ToolButtonStyle::Dtk => (bg(BrushState::Hover), bg(BrushState::Press)),
+            // CustomDToolButton::initStyleOption 只在未选中时覆盖 Button 角色色；
+            // 选中时 hover/press 走 chameleon 默认 Button 笔刷。
+            ToolButtonStyle::Dfm if !self.checked => (
+                tool_button_overlay_bg(dark, false),
+                tool_button_overlay_bg(dark, true),
+            ),
+            ToolButtonStyle::Dfm => (bg(BrushState::Hover), bg(BrushState::Press)),
+        };
         let disabled_fg = disabled_color(p.button_text(), p.window(), dark);
         // State_On：画笔取 Highlight（图标与文字同色）。
         let on_fg = highlight.to_hsla();
+        // 6.6.16 CustomDToolButton：checked 常驻圆角底。
+        let checked_bg = (self.style == ToolButtonStyle::Dfm && self.checked && !self.disabled)
+            .then(|| tool_button_checked_bg(dark));
         let a11y_id = a11y::id("tool_button", &self.id.to_string());
         let label = self.label.clone();
         let icon_only = self.icon_only;
@@ -772,6 +820,7 @@ impl RenderOnce for ToolButton {
             })
             .when(!self.disabled, |d| {
                 d.text_color(if checked { on_fg } else { normal_fg.to_hsla() })
+                    .when_some(checked_bg, |d, c| d.bg(c.to_hsla()))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg.to_hsla()).text_color(hover_fg.to_hsla()))
                     .active(move |s| s.bg(press_bg.to_hsla()).text_color(press_fg.to_hsla()))
@@ -1364,6 +1413,25 @@ mod tests {
     }
 
     // ---- 特征色解析：Push / Warning / Suggest / Disabled ----
+
+    #[test]
+    fn dfm_tool_button_overlay_colors_match_customdtoolbutton() {
+        let near = |c: DtkColor, r: f64, g: f64, b: f64, a: f64| {
+            assert!(
+                (c.r - r).abs() < 1e-6
+                    && (c.g - g).abs() < 1e-6
+                    && (c.b - b).abs() < 1e-6
+                    && (c.a - a).abs() < 1e-6,
+                "{c:?}"
+            );
+        };
+        near(tool_button_overlay_bg(false, false), 0.0, 0.0, 0.0, 26.0 / 255.0);
+        near(tool_button_overlay_bg(false, true), 0.0, 0.0, 0.0, 51.0 / 255.0);
+        near(tool_button_overlay_bg(true, false), 1.0, 1.0, 1.0, 26.0 / 255.0);
+        near(tool_button_overlay_bg(true, true), 1.0, 1.0, 1.0, 51.0 / 255.0);
+        near(tool_button_checked_bg(false), 0.0, 0.0, 0.0, 26.0 / 255.0);
+        near(tool_button_checked_bg(true), 0.0, 0.0, 0.0, 76.0 / 255.0);
+    }
 
     #[test]
     fn push_button_colors_track_palette() {
