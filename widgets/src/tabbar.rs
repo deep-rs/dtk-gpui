@@ -1219,11 +1219,17 @@ pub fn tab_paint_rect(rect: (f64, f64)) -> (f64, f64, f64, f64) {
 
 /// 尺寸模式版本的标签绘制矩形（命中高 36 / 28）。
 pub fn tab_paint_rect_for(mode: SizeMode, rect: (f64, f64)) -> (f64, f64, f64, f64) {
+    tab_paint_rect_for_height(crate::sizemode::tab_bar_height(mode), rect)
+}
+
+/// 指定条高的标签绘制矩形（`TabBar::height` 覆写时使用）。
+pub fn tab_paint_rect_for_height(bar_height: f64, rect: (f64, f64)) -> (f64, f64, f64, f64) {
+    let hit_height = (bar_height - 4.0).max(0.0);
     (
         rect.0 + TAB_PAINT_INSET_X,
         TAB_HIT_TOP + TAB_PAINT_INSET_Y,
         (rect.1 - 2.0 * TAB_PAINT_INSET_X).max(0.0),
-        crate::sizemode::tab_hit_height(mode) - 2.0 * TAB_PAINT_INSET_Y,
+        (hit_height - 2.0 * TAB_PAINT_INSET_Y).max(0.0),
     )
 }
 
@@ -1263,7 +1269,11 @@ pub fn tab_insert_index(x: f64, rects: &[(f64, f64)]) -> usize {
 /// 拖出判定：指针（条内局部坐标）离开标签条超过
 /// [`TAB_DRAG_OUT_MARGIN`]。左右以整条宽度、上下以标签条高度为界。
 pub fn drag_out_of_bar(x: f64, y: f64, bar_width: f64, mode: SizeMode) -> bool {
-    let height = crate::sizemode::tab_bar_height(mode);
+    drag_out_of_bar_at_height(x, y, bar_width, crate::sizemode::tab_bar_height(mode))
+}
+
+/// 指定条高的拖出判定（`TabBar::height` 覆写时使用）。
+pub fn drag_out_of_bar_at_height(x: f64, y: f64, bar_width: f64, height: f64) -> bool {
     x < -TAB_DRAG_OUT_MARGIN
         || x > bar_width + TAB_DRAG_OUT_MARGIN
         || y < -TAB_DRAG_OUT_MARGIN
@@ -1471,6 +1481,8 @@ pub struct TabBarState {
     equal_tabs: bool,
     /// 标签文字字号（Dtk 16 / DFM 14；由 `TabBar` 每帧写入）。
     font_px: f64,
+    /// 标签条高度覆写（`TabBar::height`；None 按尺寸模式 40/32）。
+    bar_height_override: Option<f64>,
     /// 标签溢出时的横向滚动偏移（QTabBar `usesScrollButtons`；0=最左）。
     scroll_offset: f64,
     /// 溢出时两端滚动按钮占用的内缩（16px；无溢出为 0）。
@@ -1507,6 +1519,7 @@ impl TabBarState {
             max_tab_width: f64::INFINITY,
             equal_tabs: false,
             font_px: TAB_FONT_SIZE,
+            bar_height_override: None,
             scroll_offset: 0.0,
             scroll_inset: 0.0,
             fluent_anim_from: None,
@@ -1674,6 +1687,28 @@ impl TabBarState {
         self.bounds = bounds;
     }
 
+    /// 生效的标签条高度：显式覆写优先，否则取尺寸模式默认 40/32。
+    fn bar_height_for(&self, mode: SizeMode) -> f64 {
+        self.bar_height_override
+            .unwrap_or_else(|| crate::sizemode::tab_bar_height(mode))
+    }
+
+    /// 命中/绘制矩形用的有效高度：条高 − 上下各 2（默认 40→36 / 32→28）。
+    fn hit_height_for(&self, mode: SizeMode) -> f64 {
+        (self.bar_height_for(mode) - 4.0).max(0.0)
+    }
+
+    /// 标签绘制矩形（`tab_paint_rect_for` 的高度覆写版）。
+    fn paint_rect_for(&self, mode: SizeMode, rect: (f64, f64)) -> (f64, f64, f64, f64) {
+        let hit = self.hit_height_for(mode);
+        (
+            rect.0 + TAB_PAINT_INSET_X,
+            TAB_HIT_TOP + TAB_PAINT_INSET_Y,
+            (rect.1 - 2.0 * TAB_PAINT_INSET_X).max(0.0),
+            (hit - 2.0 * TAB_PAINT_INSET_Y).max(0.0),
+        )
+    }
+
     fn local_x(&self, window_x: f32) -> f64 {
         f64::from(window_x - self.bounds.0)
     }
@@ -1697,7 +1732,7 @@ impl TabBarState {
         let rects = layout_tab_rects(&widths);
         let x = self.content_x(x);
         if let Some(rect) = rects.get(index).copied() {
-            let paint = tab_paint_rect_for(mode, rect);
+            let paint = self.paint_rect_for(mode, rect);
             let close = tab_close_rect(paint);
             // per-tab closable：插件标签没有关闭钮，点到原关闭钮区域也不吞按下。
             let tab_closable = closable && self.tabs.get(index).is_some_and(|t| t.closable);
@@ -1743,7 +1778,12 @@ impl TabBarState {
             press.dragging = true;
         }
         if press.dragging {
-            press.drag_out = drag_out_of_bar(x, y, bar_width, mode);
+            press.drag_out = drag_out_of_bar_at_height(
+                x,
+                y,
+                bar_width,
+                self.bar_height_for(mode),
+            );
             let rects = layout_tab_rects(&self.measure_widths(cx, window, closable, mode));
             press.insert = tab_insert_index(self.content_x(x), &rects);
         }
@@ -1840,6 +1880,8 @@ pub struct TabBar {
     add_button: bool,
     min_tab_width: f64,
     max_tab_width: f64,
+    /// 标签条高度覆写（None 按尺寸模式 40/32）。
+    bar_height: Option<f64>,
     on_change: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
     on_close: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
     on_add: Option<Rc<dyn Fn(&mut Window, &mut App) + 'static>>,
@@ -1859,6 +1901,7 @@ impl TabBar {
             add_button: true,
             min_tab_width: 0.0,
             max_tab_width: f64::INFINITY,
+            bar_height: None,
             on_change: None,
             on_close: None,
             on_add: None,
@@ -1910,6 +1953,13 @@ impl TabBar {
     /// 标签最大宽度（原版 `maximumTabSizeHint` 的 `tabItemMaxWidth`）。
     pub fn max_tab_width(mut self, width: f64) -> Self {
         self.max_tab_width = width.max(0.0);
+        self
+    }
+
+    /// 覆盖标签条高度（dde-file-manager 紧凑模式顶栏 24 高时，标签条与
+    /// 标题栏同高；DFM 标签按条高绘制圆角/分隔线/按钮）。None = 尺寸模式默认。
+    pub fn height(mut self, height: f64) -> Self {
+        self.bar_height = Some(height.max(0.0));
         self
     }
 
@@ -1982,12 +2032,17 @@ impl RenderOnce for TabBar {
             TAB_FONT_SIZE
         };
 
+        let bar_height = self
+            .bar_height
+            .unwrap_or_else(|| crate::sizemode::tab_bar_height(mode));
+        let hit_height = (bar_height - 4.0).max(0.0);
         let out_of_sync = {
             let snapshot = state.read(cx);
             snapshot.min_tab_width != self.min_tab_width
                 || snapshot.max_tab_width != self.max_tab_width
                 || snapshot.equal_tabs != dfm
                 || snapshot.font_px != font_px
+                || snapshot.bar_height_override != self.bar_height
         };
         if out_of_sync {
             let (min, max) = (self.min_tab_width, self.max_tab_width);
@@ -1996,6 +2051,7 @@ impl RenderOnce for TabBar {
                 s.max_tab_width = max;
                 s.equal_tabs = dfm;
                 s.font_px = font_px;
+                s.bar_height_override = self.bar_height;
             });
         }
         let snapshot = state.read(cx);
@@ -2142,7 +2198,7 @@ impl RenderOnce for TabBar {
         } else {
             selected.and_then(|i| {
                 positions.get(i).map(|&(x, w)| {
-                    let (sx, sy, sw, sh) = tab_paint_rect_for(mode, (x, w));
+                    let (sx, sy, sw, sh) = tab_paint_rect_for_height(bar_height, (x, w));
                     IndicatorRect::new(sx as f32, sy as f32, sw as f32, sh as f32)
                 })
             })
@@ -2165,7 +2221,7 @@ impl RenderOnce for TabBar {
         let separator_color = dfm_separator_color(dark);
         for i in 0..tab_data.len() {
             let (x, w) = positions[i];
-            let (px_, py_, pw_, ph_) = tab_paint_rect_for(mode, (x, w));
+            let (px_, py_, pw_, ph_) = tab_paint_rect_for_height(bar_height, (x, w));
             let is_sel = selected == Some(i);
             let is_hover = hovered == Some(i);
             let is_dragged = drag.map(|p| p.index == i).unwrap_or(false);
@@ -2177,7 +2233,7 @@ impl RenderOnce for TabBar {
                         index: i,
                         count: tab_data.len(),
                         rect: (x, w),
-                        bar_height: crate::sizemode::tab_bar_height(mode),
+                        bar_height,
                         has_paging,
                         selected,
                         hovered,
@@ -2417,7 +2473,7 @@ impl RenderOnce for TabBar {
                         .left(px(fx as f32))
                         .top(px(TAB_HIT_TOP as f32))
                         .w(px(fw as f32))
-                        .h(px(crate::sizemode::tab_hit_height(mode) as f32))
+                        .h(px(hit_height as f32))
                         .bg(tab_mask_color())
                         .with_animation(
                             child_id(&id, SharedString::from(format!("flash-{}", f.generation))),
@@ -2433,7 +2489,6 @@ impl RenderOnce for TabBar {
         // 1px FrameBorder（chameleon PE_PanelButtonCommand；hover/press 不改底色）。
         // 紧凑模式下标签条只有 32 高：按钮钳到条内，否则底部被 overflow 裁掉。
         // DFM：30×30 垂直居中的扁平米按钮（paintTabButton：hover 10% / 按下 20%）。
-        let bar_height = crate::sizemode::tab_bar_height(mode);
         let add_side = if dfm {
             DFM_ADD_BUTTON_SIZE
         } else {
@@ -2660,7 +2715,7 @@ impl RenderOnce for TabBar {
                 let local_x = state_down.read(cx).local_x(f32::from(event.position.x));
                 let x = local_x + state_down.read(cx).scroll_offset;
                 let y = state_down.read(cx).local_y(f32::from(event.position.y));
-                if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
+                if y < TAB_HIT_TOP || y > TAB_HIT_TOP + hit_height {
                     return;
                 }
                 let widths = state_down
@@ -2753,7 +2808,7 @@ impl RenderOnce for TabBar {
                     let x = state_right.read(cx).local_x(f32::from(event.position.x))
                         + state_right.read(cx).scroll_offset;
                     let y = state_right.read(cx).local_y(f32::from(event.position.y));
-                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
+                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + hit_height {
                         return;
                     }
                     let widths = state_right
@@ -2773,7 +2828,7 @@ impl RenderOnce for TabBar {
                     let x = state_middle.read(cx).local_x(f32::from(event.position.x))
                         + state_middle.read(cx).scroll_offset;
                     let y = state_middle.read(cx).local_y(f32::from(event.position.y));
-                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + crate::sizemode::tab_hit_height(mode) {
+                    if y < TAB_HIT_TOP || y > TAB_HIT_TOP + hit_height {
                         return;
                     }
                     let widths = state_middle
@@ -3665,6 +3720,28 @@ mod tests {
         // 条高 40 / 32、命中高 36 / 28。
         assert_eq!(crate::sizemode::tab_bar_height(SizeMode::Normal), 40.0);
         assert_eq!(crate::sizemode::tab_bar_height(SizeMode::Compact), 32.0);
+    }
+
+    #[test]
+    fn tabbar_height_override_drives_geometry() {
+        // dde-file-manager 紧凑顶栏 24 高：TabBar::height(24) 时标签条、
+        // 命中区与绘制矩形都按 24 条高计算（命中高 20，绘制高 18）。
+        assert_eq!(
+            tab_paint_rect_for_height(24.0, (0.0, 100.0)),
+            (6.0, 3.0, 88.0, 18.0)
+        );
+        let mut state = TabBarState::new(vec![TabItem::new("a")]);
+        state.bar_height_override = Some(24.0);
+        assert_eq!(state.bar_height_for(SizeMode::Normal), 24.0);
+        assert_eq!(state.hit_height_for(SizeMode::Normal), 20.0);
+        assert_eq!(state.paint_rect_for(SizeMode::Normal, (0.0, 90.0)), (6.0, 3.0, 78.0, 18.0));
+        // 无覆写时与尺寸模式默认一致。
+        state.bar_height_override = None;
+        assert_eq!(state.bar_height_for(SizeMode::Compact), 32.0);
+        assert_eq!(state.hit_height_for(SizeMode::Compact), 28.0);
+        // 拖出边界按条高 + 10 余量。
+        assert!(!drag_out_of_bar_at_height(10.0, 33.0, 300.0, 24.0));
+        assert!(drag_out_of_bar_at_height(10.0, 35.0, 300.0, 24.0));
     }
 
     #[test]

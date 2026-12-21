@@ -788,6 +788,35 @@ pub fn search_edit_with(
     cx: &App,
 ) -> gpui_kit::AnyElement {
     let h = line_edit_height_for(cx);
+    search_edit_with_height(state, id, label, h, window, cx)
+}
+
+/// 指定高度的搜索输入。dde-file-manager 标题栏把 `searchEditWidget`
+/// 固定为 30 高（普通模式行编辑默认 36），需要按调用方几何覆盖。
+pub fn search_edit_sized(
+    state: &Entity<InputState>,
+    height: f64,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    search_edit_with_height(
+        state,
+        default_a11y_name(state),
+        a11y::label(a11y::KEY_INPUT_SEARCH),
+        height.max(0.0),
+        window,
+        cx,
+    )
+}
+
+fn search_edit_with_height(
+    state: &Entity<InputState>,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    h: f64,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::AnyElement {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     line_edit_panel(
         gpui_kit::Styled::h(Input::new(state), px(h as f32))

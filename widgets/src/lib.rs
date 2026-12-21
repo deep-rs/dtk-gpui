@@ -310,6 +310,7 @@ pub use inputs::{
     password_edit,
     password_edit_with,
     search_edit,
+    search_edit_sized,
     search_edit_with,
     side_button_width_for,
     spin_box,
