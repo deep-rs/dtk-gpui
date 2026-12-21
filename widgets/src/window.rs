@@ -324,6 +324,27 @@ pub fn menu_height_for(item_count: usize, separator_count: usize) -> f64 {
         + separator_count as f64 * MENU_SEPARATOR_HEIGHT
 }
 
+/// 菜单项行高与项高（按字号换算；16px 基准 → 24/32，14px → 20/28）。
+pub fn menu_metrics_for_font(font_px: f64) -> (f64, f64) {
+    if (font_px - MENU_FONT_SIZE).abs() < f64::EPSILON {
+        (MENU_LINE_HEIGHT, MENU_ITEM_HEIGHT)
+    } else {
+        let line_height = (font_px * 2.0 - 8.0).max(font_px);
+        (line_height, line_height + 8.0)
+    }
+}
+
+/// 指定项高的菜单面板高度（字号覆写时的子菜单高度计算）。
+pub fn menu_height_for_item_height(
+    item_height: f64,
+    item_count: usize,
+    separator_count: usize,
+) -> f64 {
+    2.0 * MENU_PADDING_Y
+        + item_count as f64 * item_height
+        + separator_count as f64 * MENU_SEPARATOR_HEIGHT
+}
+
 /// 菜单面板宽度：`max(162, 文本宽 + 60)`（chameleon `CT_MenuItem`：
 /// realMargins(30) + 文本 + frameRadius(8) + 右侧 22，再 `qMax(162, …)`）。
 pub fn menu_width_for_text(text_width: f64) -> f64 {
@@ -1615,6 +1636,9 @@ pub struct TitlebarMenu {
     anchor_y: Pixels,
     /// 面板内容的最大高度；超出时纵向滚动（QMenu 项过多时的滚动箭头语义）。
     max_height: Option<Pixels>,
+    /// 字号覆写（None = 16px 基准；dde-file-manager 应用字体 14px 时
+    /// 菜单项高/行高/文本位置随字号变化）。
+    font_size: Option<f64>,
     on_close_submenu: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     on_hover_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
 }
@@ -1634,6 +1658,7 @@ impl TitlebarMenu {
             submenu_left: false,
             anchor_y: px(0.),
             max_height: None,
+            font_size: None,
             on_close_submenu: None,
             on_hover_change: None,
         }
@@ -1696,6 +1721,13 @@ impl TitlebarMenu {
     /// 面板内容最大高度，超出时纵向滚动。
     pub fn max_height(mut self, height: Pixels) -> Self {
         self.max_height = Some(height);
+        self
+    }
+
+    /// 覆写菜单字号。16px 基准下项高 32 / 行高 24；其他字号按
+    /// `DTK DMenu` 实测比例换算（14px → 项高 28 / 行高 20）。
+    pub fn font_size(mut self, size: f64) -> Self {
+        self.font_size = Some(size.max(1.0));
         self
     }
 
@@ -1787,6 +1819,13 @@ impl RenderOnce for TitlebarMenu {
         let submenu_left = self.submenu_left;
         let anchor_y = self.anchor_y;
         let size_mode = cx.dtk_theme().size_mode();
+        let font_px = self.font_size.unwrap_or(MENU_FONT_SIZE);
+        // 16px 基准：项高 32 / 行高 24（oracle）。14px 应用字体时
+        // DMenu 实测项高 28 / 行高 20（QFontMetrics.height 20 + 上下 4），
+        // 两线性点给出 项高 = 2*font，行高 = 2*font - 8。
+        let (line_height, item_height) = menu_metrics_for_font(font_px);
+        let text_top = ((item_height - line_height) / 2.0 - 1.0).max(0.0);
+        let arrow_top = ((item_height - 1.0) / 2.0 - 5.0).max(0.0);
 
         // chameleon `CT_MenuItem::sizeHint` 的宽度公式：面板宽按项表逐项
         // `文本 + extra`（普通 60 / 紧凑 52，子菜单 +12）取最大，再 `max(162)`。
@@ -1796,7 +1835,7 @@ impl RenderOnce for TitlebarMenu {
         let width = menu_width_for_items_for(
             size_mode,
             self.items.iter().map(|i| (i.label.as_ref(), i.submenu)),
-            |t| measure_text_width(window, t, &font_family, MENU_FONT_SIZE),
+            |t| measure_text_width(window, t, &font_family, font_px),
         );
 
         let mut column = div().flex().flex_col().py(px(MENU_PADDING_Y as f32));
@@ -1813,7 +1852,7 @@ impl RenderOnce for TitlebarMenu {
                 );
             }
             let item_top = row_top;
-            row_top += MENU_ITEM_HEIGHT as f32;
+            row_top += item_height as f32;
             let iid = child_id(&id, format!("item-{index}"));
             // 子菜单面板 id（嵌套 TitlebarMenu 的根 id）：父项与面板的
             // 悬停共同决定延迟收起是否生效。
@@ -1835,15 +1874,15 @@ impl RenderOnce for TitlebarMenu {
                 .id(iid.clone())
                 .relative()
                 .mx(px(MENU_ITEM_MARGIN_X as f32))
-                .h(px(MENU_ITEM_HEIGHT as f32))
+                .h(px(item_height as f32))
                 .flex()
                 .flex_row()
                 .items_start()
                 .rounded(px(MENU_ITEM_RADIUS as f32))
                 .pl(px(MENU_TEXT_INSET as f32))
                 .pr(px(MENU_TEXT_RIGHT as f32))
-                .text_size(px(MENU_FONT_SIZE as f32))
-                .line_height(px(MENU_LINE_HEIGHT as f32))
+                .text_size(px(font_px as f32))
+                .line_height(px(line_height as f32))
                 .text_color(fg.to_hsla())
                 .when(highlighted, |d| d.bg(highlight.to_hsla()))
                 .when(disabled, |d| d.opacity(0.4).cursor_default())
@@ -1927,7 +1966,7 @@ impl RenderOnce for TitlebarMenu {
                     )
                     .absolute()
                     .left(px(((MENU_TEXT_INSET - 16.0) / 2.0) as f32))
-                    .top(px(((MENU_ITEM_HEIGHT - 16.0) / 2.0) as f32))
+                    .top(px(((item_height - 16.0) / 2.0) as f32))
                     .w(px(16.))
                     .h(px(16.)),
                 );
@@ -1937,7 +1976,7 @@ impl RenderOnce for TitlebarMenu {
                 .child(
                     div()
                         .flex_1()
-                        .mt(px(MENU_TEXT_TOP as f32))
+                        .mt(px(text_top as f32))
                         .child(label),
                 )
                 .when(submenu, |d| {
@@ -1949,7 +1988,7 @@ impl RenderOnce for TitlebarMenu {
                         div()
                             .w(px(MENU_ARROW_WIDTH as f32))
                             .h(px(MENU_ARROW_HEIGHT as f32))
-                            .mt(px(MENU_ARROW_TOP as f32))
+                            .mt(px(arrow_top as f32))
                             .child(canvas(
                                 |_, _, _| (),
                                 move |bounds, _, window, _| {
@@ -1978,7 +2017,7 @@ impl RenderOnce for TitlebarMenu {
                 let sub_width = menu_width_for_items_for(
                     size_mode,
                     children.iter().map(|item| (item.label.as_ref(), item.submenu)),
-                    |t| measure_text_width(window, t, &font_family, MENU_FONT_SIZE),
+                    |t| measure_text_width(window, t, &font_family, font_px),
                 );
                 let sub_x = if submenu_left {
                     -(sub_width + MENU_ITEM_MARGIN_X)
@@ -1988,7 +2027,8 @@ impl RenderOnce for TitlebarMenu {
                 // 纵向翻转（QMenu 语义）：下方空间不足时子菜单上移，保证
                 // 整个面板落在窗口内；顶边不低于 0。窗口较矮、整块放不下时
                 // 用滚动兜底。
-                let sub_height = menu_height_for(
+                let sub_height = menu_height_for_item_height(
+                    item_height,
                     children.len(),
                     children.iter().filter(|item| item.separator_before).count(),
                 ) as f32;
@@ -2015,6 +2055,7 @@ impl RenderOnce for TitlebarMenu {
                                 .items(children)
                                 .open_submenu(None)
                                 .submenu_left(submenu_left)
+                                .font_size(font_px)
                                 .anchor_y(px(sub_top))
                                 .max_height(px(sub_max_height))
                                 .on_item(move |sub_action, window, cx| {
@@ -2452,6 +2493,14 @@ mod tests {
             |t| if t == "粘贴" { 32.0 } else if t == "新建文档" { 64.0 } else { 128.0 },
         );
         assert_eq!(w2, 188.0);
+    }
+
+    #[test]
+    fn menu_metrics_follow_font_size() {
+        // 16px 基准保持 DTK 真值；14px 应用字体按 DMenu 探针 → 行高 20、项高 28。
+        assert_eq!(menu_metrics_for_font(16.0), (24.0, 32.0));
+        assert_eq!(menu_metrics_for_font(14.0), (20.0, 28.0));
+        assert_eq!(menu_height_for_item_height(28.0, 4, 1), 2.0 * 8.0 + 4.0 * 28.0 + 2.0 * 1.0);
     }
 
     #[test]
