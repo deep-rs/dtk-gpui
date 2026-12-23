@@ -160,3 +160,9 @@ dtk.a11y.lyrics: "歌词"
 dtk.a11y.dock: "停靠面板"
 # Lyrics（T29/B12）：无歌词时的状态占位。
 dtk.lyrics.empty: "暂无歌词"
+
+# dock：跨进程窗口磁吸面板/槽位 a11y 文案
+dtk.a11y.dock.menu: "面板菜单"
+dtk.a11y.dock.menu_with_title: "%{title} 菜单"
+dtk.a11y.dock.seam: "面板分隔缝"
+dtk.a11y.dock.slot: "小组件槽位"

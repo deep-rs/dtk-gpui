@@ -960,6 +960,125 @@ fn window_button_element(
 // Titlebar
 // ---------------------------------------------------------------------------
 
+/// 标题栏可复用的「三」菜单按钮（Dock 面板菜单迁移用）。
+///
+/// 视觉/交互与内置 `WindowButton::Menu` 一致（50/40 热区、hover/press 10%
+/// 前景叠层、press 字形 Highlight、DKT `window_menu` 字形与 a11y），但 id 与
+/// 无障碍文案可由调用方指定，用于宿主标题栏为每个已吸附面板追加独立菜单入口。
+#[derive(gpui_kit::IntoElement)]
+pub struct TitlebarMenuButton {
+    id: ElementId,
+    label: SharedString,
+    a11y_id: Option<SharedString>,
+    size: Option<f64>,
+    glyph: WindowGlyph,
+    open: bool,
+    on_click: Option<Callback>,
+}
+
+impl TitlebarMenuButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            a11y_id: None,
+            size: None,
+            glyph: WindowGlyph::Menu,
+            open: false,
+            on_click: None,
+        }
+    }
+
+    /// 字形（缺省 `WindowGlyph::Menu`；客人区域关闭按钮用 `WindowGlyph::Close`）。
+    pub fn glyph(mut self, glyph: WindowGlyph) -> Self {
+        self.glyph = glyph;
+        self
+    }
+
+    /// 显式按钮边长（缺省按当前尺寸模式的标题栏按钮尺寸）。
+    pub fn size(mut self, size: f64) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    /// 菜单当前展开态（底色/字形高亮提示）。
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    /// 稳定 a11y id（缺省 `dtk.a11y.titlebar.extra-menu`）。
+    pub fn a11y_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.a11y_id = Some(id.into());
+        self
+    }
+
+    pub fn on_click(mut self, cb: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(cb));
+        self
+    }
+}
+
+impl RenderOnce for TitlebarMenuButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.dtk_palette().clone();
+        let mode = cx.dtk_theme().size_mode();
+        let size = self.size.unwrap_or_else(|| {
+            window_button_size_for_height(mode, titlebar_height_for(mode))
+        });
+        let dpr = f64::from(window.scale_factor());
+        let bid = self.id.clone();
+        let hovered = read_flag(&bid, "hover", cx);
+        // press 只在悬停时生效（同窗口按钮）；open 是持续展开态。
+        let pressed = (read_flag(&bid, "press", cx) && hovered) || self.open;
+        let bg = window_button_background(&p, hovered || self.open, pressed);
+        let glyph_color = window_button_glyph_color(&p, pressed);
+        let a11y_id = self
+            .a11y_id
+            .unwrap_or_else(|| a11y::id("titlebar", "extra-menu"));
+        let label = self.label;
+        let callback = self.on_click;
+        let glyph = self.glyph;
+        let hover_id = bid.clone();
+        let down_id = bid.clone();
+        let up_id = bid.clone();
+        let click_id = bid.clone();
+
+        div()
+            .id(bid.clone())
+            .a11y_role(a11y::Role::Button)
+            .a11y_id(a11y_id)
+            .a11y_label(label)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(size as f32))
+            .h(px(size as f32))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .when_some(bg, |d, c| d.bg(c.to_hsla()))
+            .on_hover(move |entered: &bool, window: &mut Window, cx: &mut App| {
+                set_flag(&hover_id, "hover", *entered, window, cx);
+                set_flag(&hover_id, "press", false, window, cx);
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx: &mut App| {
+                window.prevent_default();
+                set_flag(&down_id, "press", true, window, cx);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, window: &mut Window, cx: &mut App| {
+                set_flag(&up_id, "press", false, window, cx);
+            })
+            .when_some(callback, |d, cb| {
+                d.on_click(move |_, window, cx| {
+                    set_flag(&click_id, "press", false, window, cx);
+                    cb(window, cx);
+                    cx.stop_propagation();
+                })
+            })
+            .child(glyph_element(glyph, glyph_color, size, dpr))
+    }
+}
+
 /// 清除标题栏按钮组残留的 hover/press 状态。
 ///
 /// 用于标题栏随窗口关闭而销毁的场景：mouse_up 收不到，按下态会留在键控表里，
@@ -1003,6 +1122,7 @@ pub struct Titlebar {
     sidebar_toggle: bool,
     on_sidebar_toggle: Option<Callback>,
     on_menu: Option<Callback>,
+    on_drag_start: Option<Callback>,
     on_min: Option<Callback>,
     on_max: Option<Callback>,
     on_quit_full: Option<Callback>,
@@ -1011,6 +1131,10 @@ pub struct Titlebar {
     separator_visible: bool,
     framed: bool,
     transparent: bool,
+    /// 标题栏内容（左区/中央/右区）相对整条标题栏左右边缘的内缩；用于合并窗口
+    /// 标题栏横向扩展覆盖多个区域，而控件仍锚定在本地区域。
+    left_inset: f64,
+    right_inset: f64,
     sidebar_strip: Option<f64>,
 }
 
@@ -1031,6 +1155,7 @@ impl Titlebar {
             sidebar_toggle: false,
             on_sidebar_toggle: None,
             on_menu: None,
+            on_drag_start: None,
             on_min: None,
             on_max: None,
             on_quit_full: None,
@@ -1039,6 +1164,8 @@ impl Titlebar {
             separator_visible: false,
             framed: false,
             transparent: false,
+            left_inset: 0.0,
+            right_inset: 0.0,
             sidebar_strip: None,
         }
     }
@@ -1126,6 +1253,15 @@ impl Titlebar {
         self
     }
 
+    /// 标题栏开始窗口拖动（调用 `Window::start_window_move` 前）回调。
+    ///
+    /// 供跨进程/同进程磁吸机制登记拖拽会话（`dock::DockWindow` 调用
+    /// `DockController::begin_window_drag`）；普通标题栏使用不设置即无行为变化。
+    pub fn on_drag_start(mut self, cb: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_drag_start = Some(Rc::new(cb));
+        self
+    }
+
     /// 最小化钮（`_q_showMinimized`）。
     pub fn on_min(mut self, cb: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_min = Some(Rc::new(cb));
@@ -1175,6 +1311,13 @@ impl Titlebar {
         self
     }
 
+    /// 标题栏内容左右内缩（合并窗口横向扩展时，控件仍锚定本地区域）。
+    pub fn content_insets(mut self, left: f64, right: f64) -> Self {
+        self.left_inset = if left.is_finite() { left.max(0.0) } else { 0.0 };
+        self.right_inset = if right.is_finite() { right.max(0.0) } else { 0.0 };
+        self
+    }
+
     /// 左侧侧边栏底条宽度（`sidebarBackgroundWidget`，Button 底色）。
     pub fn sidebar_strip(mut self, width: Option<f64>) -> Self {
         self.sidebar_strip = width;
@@ -1206,6 +1349,8 @@ impl RenderOnce for Titlebar {
         let height = self
             .height
             .unwrap_or_else(|| titlebar_height_for(mode));
+        let left_inset = self.left_inset.max(0.0);
+        let right_inset = self.right_inset.max(0.0);
         // 标题栏自身的顶部圆角（顶窗四角对齐）：与窗口 XShape 圆角同源同值。
         // 底色若不圆，会在四角盖住窗口底色的 AA 圆弧，露出方角。页内演示窗
         // （framed=ExampTitlebar 18）与最大化/全屏（radius 0）走原有路径。
@@ -1231,7 +1376,7 @@ impl RenderOnce for Titlebar {
         // 布局间距 5 来自 DTK QBoxLayout（T55 探针：图标 x=10..42、侧栏钮 x=47..95）。
         let mut left_area = div()
             .absolute()
-            .left(px(0.))
+            .left(px(left_inset as f32))
             .top(px(0.))
             .h_full()
             .flex()
@@ -1323,8 +1468,8 @@ impl RenderOnce for Titlebar {
         // ---- 中央区：绝对居中（两侧内缩 = 对侧宽 − 本侧宽）
         let center_area = div()
             .absolute()
-            .left(px((left_width + inset_l) as f32))
-            .right(px((right_width + inset_r) as f32))
+            .left(px((left_inset + left_width + inset_l) as f32))
+            .right(px((right_inset + right_width + inset_r) as f32))
             .top(px(0.))
             .h_full()
             .flex()
@@ -1353,7 +1498,7 @@ impl RenderOnce for Titlebar {
         let button_size = window_button_size_for_height(mode, height);
         let mut right_area = div()
             .absolute()
-            .right(px(0.))
+            .right(px(right_inset as f32))
             .top(px(0.))
             .h_full()
             .flex()
@@ -1404,6 +1549,7 @@ impl RenderOnce for Titlebar {
         let framed = self.framed;
         let frame_border = p.frame_border().to_hsla();
         let drag_id = id.clone();
+        let drag_start_cb = self.on_drag_start.clone();
         let bar_a11y_id = a11y::id("titlebar", &id.to_string());
         let bar = div()
             .id(id.clone())
@@ -1430,6 +1576,7 @@ impl RenderOnce for Titlebar {
             })
             .on_mouse_move({
                 let id = drag_id.clone();
+                let drag_start_cb = drag_start_cb.clone();
                 move |event: &MouseMoveEvent, window: &mut Window, cx: &mut App| {
                     if event.pressed_button != Some(MouseButton::Left) {
                         remove_flag(&id, "drag-ready", cx);
@@ -1437,6 +1584,9 @@ impl RenderOnce for Titlebar {
                     }
                     if read_flag(&id, "drag-ready", cx) {
                         remove_flag(&id, "drag-ready", cx);
+                        if let Some(cb) = &drag_start_cb {
+                            cb(window, cx);
+                        }
                         window.start_window_move();
                     }
                 }
@@ -1476,11 +1626,13 @@ impl RenderOnce for Titlebar {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(0.))
+                        .left(px(left_inset as f32))
                         .top(px(0.))
                         .bottom(px(0.))
                         .w(px(width as f32))
-                        .when(bar_corner > 0.0, |d| d.rounded_tl(px(bar_corner as f32)))
+                        .when(left_inset <= 0.01 && bar_corner > 0.0, |d| {
+                            d.rounded_tl(px(bar_corner as f32))
+                        })
                         .bg(titlebar_sidebar_strip_color(&p).to_hsla()),
                 )
             })
@@ -1491,7 +1643,11 @@ impl RenderOnce for Titlebar {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(strip.map(|w| w as f32).unwrap_or(0.)))
+                        .left(px(if left_inset <= 0.01 {
+                            strip.map(|w| w as f32).unwrap_or(0.)
+                        } else {
+                            0.
+                        }))
                         .right(px(0.))
                         .bottom(px(0.))
                         .h(px(1.))
@@ -2848,5 +3004,32 @@ mod tests {
         assert!((active.color.a - 0.60).abs() < 1e-6);
         let menu = menu_box_shadow();
         assert_eq!(f32::from(menu.blur_radius), 18.0);
+    }
+
+    #[test]
+    fn titlebar_drag_hook_and_menu_button_api() {
+        let bar = Titlebar::new("t")
+            .title("demo")
+            .on_drag_start(|_, _| {})
+            .on_menu(|_, _| {});
+        assert!(bar.on_drag_start.is_some());
+        assert!(bar.on_menu.is_some());
+        assert_eq!(bar.title.as_deref(), Some("demo"));
+
+        let btn = TitlebarMenuButton::new("pane-menu-0", "终端菜单")
+            .size(44.0)
+            .open(true)
+            .a11y_id("dtk.a11y.titlebar.pane-menu-0")
+            .on_click(|_, _| {});
+        assert_eq!(btn.size, Some(44.0));
+        assert!(btn.open);
+        assert!(btn.on_click.is_some());
+        assert_eq!(
+            btn.a11y_id.as_deref(),
+            Some("dtk.a11y.titlebar.pane-menu-0")
+        );
+        let close_btn = TitlebarMenuButton::new("pane-close-0", "关闭")
+            .glyph(WindowGlyph::Close);
+        assert_eq!(close_btn.glyph, WindowGlyph::Close);
     }
 }

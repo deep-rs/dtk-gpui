@@ -160,3 +160,9 @@ dtk.a11y.lyrics: "Lyrics"
 dtk.a11y.dock: "Dock panel"
 # Lyrics（T29/B12）：无歌词时的状态占位。
 dtk.lyrics.empty: "No lyrics"
+
+# dock：跨进程窗口磁吸面板/槽位 a11y 文案
+dtk.a11y.dock.menu: "Panel menu"
+dtk.a11y.dock.menu_with_title: "%{title} menu"
+dtk.a11y.dock.seam: "Panel divider"
+dtk.a11y.dock.slot: "Widget slot"
