@@ -29,6 +29,7 @@ cargo run -p gallery -- --smoke         # 无头冒烟：窗口渲染数秒后 e
 | 亮暗 | `DtkTheme::set_color_type(cx, ColorType::Dark)` | 浅色；gallery `--dark/--system` |
 | 缩放 | 唯一真值 `window.scale_factor()`；见 [hidpi.md](hidpi.md) | — |
 | web 承载（M6/T5，feature `webview` 默认关） | `dtk_gpui::webview`：`bridge::build/build_with`（URL）/ `build_html`（内嵌页）；`DtkWebView::set_locale`（`dtk:locale` 事件）/ `set_visible`（离树须显式 hide）/ 白名单 `NavWhitelist::allow_exact/allow_prefix`；能力桥 `BridgeOptions { ipc_hook, notification_hook }` | 无 URL 时 `bridge::build_html`；白名单基线 = 仅初始 URL；HTML 加载 = 仅放行初始 `about:blank`、其余全拒；`notification.push` 默认日志（宿主经 hook 对接真实通知面） |
+| 窗口磁吸整合（window-dock，`dock` crate / facade feature `dock`） | `dtk_gpui::dock`：`init(cx)`、`DockController`（元数据/槽位/菜单 handler/手势）、`DockWindow`/`DockHost`（标准壳或自定义壳内容区）、`DockSurface`（槽位构建器）、`DockBackend` trait（后续平台后端） | Linux X11/XWayland 全功能；其他平台/非 X11 窗口自动退化普通窗口；不 fork gpui-kit；行为与限制见 [dock.md](dock.md) |
 
 旧 API（`TAB_FONT_FAMILY`、`INPUT_DIALOG_OK_TEXT`、`APP_FONT_LINE_HEIGHT`…）
 `#[deprecated]` 保留一个里程碑后删除——渐进迁移策略见 design.md。
@@ -56,6 +57,11 @@ macOS/Windows 冒烟清单（窗口/字体/CJK/图标/FileDialog/HiDPI 125–200
 - 系统图标链与 XDG user-dirs 是 Linux 增强；其他平台内嵌集合 +
   known folders。
 - Windows 打包需自带 manifest（gpui-fast `windows-manifest-provided-by-host`）。
+- **窗口磁吸整合（`dock`）已知限制**：仅 Linux X11/XWayland 支持跨进程嵌入（应用须
+  `WindowingModes::X11`）；原生 Wayland、macOS 不支持，Windows 仅留抽象/编译桩；
+  外扩拼接在靠近屏幕边缘的一侧可能使合并窗口部分超出屏幕；宿主菜单/模态弹层打开时
+  嵌入客人临时 unmap 隐藏（X11 子窗口在宿主 GPUI 之上）；不做跨重启布局持久化、
+  AT-SPI 树不合并；详见 [dock.md](dock.md)。
 - **webview（feature `webview`，M6/T5）已知 quirks**（上游固有限制，文档化不绕）：
   - 原生子视图**盖住**其 bounds 内一切 GPUI 内容且不可裁剪（弹层/tooltip/
     对话框压不住网页）；需要重叠时用独立窗口或 Popup 层；
@@ -93,5 +99,6 @@ macOS/Windows 冒烟清单（窗口/字体/CJK/图标/FileDialog/HiDPI 125–200
 - 字体/CJK 回退/字重标定：[fonts.md](fonts.md)
 - 图标资产审计与许可证：[icon-assets.md](icon-assets.md)
 - HiDPI 语义与冒烟清单：[hidpi.md](hidpi.md)
+- 跨进程窗口磁吸整合（接入/行为/平台边界/验收）：[dock.md](dock.md)
 - web 承载层使用指南（创建入口/键盘焦点与 IME/演示验收）：[webview.md](webview.md)
 - 变更包（proposal/design/tasks）：`.relay/spec/cross-platform/`

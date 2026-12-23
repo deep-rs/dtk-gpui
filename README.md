@@ -31,7 +31,10 @@
   T60 LCDNumber 逐像素复核后，`tools/oracle.sh --all` 报告 16 通过 / 0 占位 / 0 缺失）。
 - gallery 另有 **9 个补充页**（Icons/Tree/TabBar/Message/Drawer/Effects/Edits/FileDialog/SizeMode），
   每页均有对应 Qt 探针/实机截图真值校准（详见 `tools/regression-pages.tsv`）。
-- 测试：`cargo test --workspace` **384 全绿**；
+- 跨进程窗口磁吸：`dock` crate（Linux X11/XWayland；抽象 `DockBackend` + 协议/外扩
+  区域布局/命中/各自区域三+X/桌面槽位；gallery 已接入 `DockWindow`），见
+  [docs/dock.md](docs/dock.md)。
+- 测试：`cargo test --workspace` 全绿（新增 dock 各测试目标）；
   本地门禁 `bash scripts/gate-all.sh` 一键全收口（platform/icons/i18n/perf 四专项 + 全量测试 + release）。
 - 跨平台：三平台 CI 矩阵（`.github/workflows/ci.yml`）+ 内嵌图标包（28 项 bloom GPL-2+）+
   系统字体默认 + en/zh-CN 双语；可移植性总入口见 `docs/portability.md`。
@@ -43,6 +46,7 @@ dtk-gpui/
 ├── theme/       # DPalette 四张色表 + 派生规则、SizeMode、gpui-kit Theme JSON 映射
 ├── icons/       # DCI 容器/包内匹配/渲染、三级查找链（dsg DCI → built-in → XDG SVG）
 ├── widgets/     # DTK 控件（按族分模块，见「组件清单」）
+├── dock/        # 跨进程窗口磁吸整合（抽象 DockBackend + Linux X11 后端；见 docs/dock.md）
 ├── gallery/     # 复刻 Qt collections 的陈列应用（25 页）+ 截图/回归入口
 ├── tools/       # oracle.sh 回归管线、golden 基准、回归结论表/已知差异
 ├── src/         # 根 facade crate（re-export theme/icons/widgets）
@@ -77,6 +81,9 @@ cargo test -p widgets sizemode   # 跑某个模块的单测（过滤命中模块
 | `--compact` | 紧凑尺寸模式（等价 `D_DTK_SIZEMODE=1`，优先级高于环境变量） |
 | `--scale <dpr>` | HiDPI 缩放（设置 `GPUI_X11_SCALE_FACTOR`，如 `1.5`/`2`） |
 | `--screenshot <path>` | 渲染稳定后截图本窗口并退出（退出码 0；X11） |
+| `--desktop` | 打开桌面场景宿主窗口（可编辑槽位区域；配合 `--widget` 使用） |
+| `--widget <name>` | 打开小组件窗口（`clock` / `todo` / `weather`）用于吸附到桌面区域 |
+| `--snap-distance <px>` | 应用自定义磁吸距离（逻辑像素；覆盖默认 30px） |
 
 ```bash
 cargo run -p gallery -- --page SizeMode --dark
@@ -84,7 +91,12 @@ cargo run -p gallery -- --page SizeMode --compact
 cargo run -p gallery -- --page SizeMode --scale 2 --screenshot /tmp/sizemode@2x.png
 ```
 
-窗口壳直接复用库里的 `widgets::WindowFrame` + `widgets::Titlebar`（DMainWindow）：
+窗口壳由 `dock::DockWindow` 承载（内部复用 `widgets::WindowFrame` + `widgets::Titlebar`，
+并接入跨进程窗口磁吸：双开 gallery 进程把窗口拖到另一窗口四边外围 30px 内可外扩拼接
+（只合并内容区，A 标题栏横向扩展、位置/尺寸不变；B 三/X 隐藏浮在内容右上角悬停滑出；
+拖动缝可拉伸 B；长按缝拖出/宿主退出自动恢复）；`--desktop` 桌面场景
+支持划定任意槽位区域、拖动/缩放已吸附组件、长按组件 3 秒进入编辑态、保存后锁定；
+详见 [docs/dock.md](docs/dock.md)）：
 标题栏 ☰ 菜单按 DTK 应用惯例组织为「主题 ›（浅色 / 深色 / ✓跟随系统）、关于、退出」，
 已选主题打勾；左侧图标后的按钮开合侧边栏；标题栏空白区按下拖动走窗管移动
 （grab 光标），主题子菜单悬停展开、移开约 200ms 自动收回；页面组件按页拆分在
