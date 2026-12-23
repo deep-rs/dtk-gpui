@@ -58,8 +58,8 @@
 //! 悬停用 grab 手型提示可拖动。窗口阴影用
 //! BoxShadow 近似合成器阴影（尾部长于 24px 边距的部分被裁掉）；侧边栏模糊底
 //! （BehindWindowBlend）按无模糊合成器的回退色 #D2D2D2/#202020 平替（真实观感依赖
-//! 壁纸与模糊支持）；菜单支持一级子菜单展开（悬停父项，子菜单出现在右侧，
-//! 勾选项左侧画 ✓），更深层级不做。
+//! 壁纸与模糊支持）；菜单支持一级子菜单展开（悬停父项，右侧放得下向右 `>`、
+//! 不够才向左 `<`，勾选项左侧画 ✓），更深层级不做。
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -377,6 +377,22 @@ pub fn menu_width_for_items_for<'a>(
         max_width = max_width.max(w);
     }
     max_width
+}
+
+/// 子菜单展开方向：右侧空间足够时向右（返回 false），不够才向左（true）。
+///
+/// `panel_right` 是父面板右缘的窗口坐标；`None` 时退回调用方指定的
+/// `fallback_left`（兼容未传 `anchor_x` 的调用方）。
+pub fn submenu_opens_left(
+    panel_right: Option<f32>,
+    submenu_width: f32,
+    window_width: f32,
+    fallback_left: bool,
+) -> bool {
+    match panel_right {
+        Some(right) => right + submenu_width > window_width,
+        None => fallback_left,
+    }
 }
 
 /// 菜单弹出位置：与菜单按钮左对齐，越界时收进窗口（Qt 按屏幕收）。
@@ -1631,6 +1647,9 @@ pub struct TitlebarMenu {
     on_hover_leaf: Option<Rc<dyn Fn(usize, bool, &mut Window, &mut App)>>,
     open_submenu: Option<usize>,
     submenu_left: bool,
+    /// 面板在窗口中的左边（`QMenu::exec(pos)` 的 x）。设置后子菜单按右侧
+    /// 剩余空间自动决定展开方向：右侧放得下用 `>` 向右，不够才用 `<` 向左。
+    anchor_x: Option<Pixels>,
     /// 面板在窗口中的顶边（`QMenu::exec(pos)` 的 y）。子菜单按它做纵向
     /// 翻转：下方空间不足时上移，避免超出窗口被裁掉。
     anchor_y: Pixels,
@@ -1656,6 +1675,7 @@ impl TitlebarMenu {
             on_hover_leaf: None,
             open_submenu: None,
             submenu_left: false,
+            anchor_x: None,
             anchor_y: px(0.),
             max_height: None,
             font_size: None,
@@ -1705,10 +1725,19 @@ impl TitlebarMenu {
         self
     }
 
-    /// 子菜单向面板左侧展开（等价 QMenu 在右侧空间不足时的自动翻转）。
-    /// 菜单按钮位于窗口右端时必须开启，否则子菜单会被窗口边缘裁掉。
+    /// 强制子菜单统一向面板左侧展开；未调用 [`Self::anchor_x`] 时生效。
+    ///
+    /// 设置 `anchor_x` 后按右侧剩余空间逐项自动判定（右侧放得下向右 `>`，
+    /// 放不下才向左 `<`），不再使用这个固定开关。
     pub fn submenu_left(mut self, left: bool) -> Self {
         self.submenu_left = left;
+        self
+    }
+
+    /// 面板在窗口中的左边坐标；子菜单按它判断右侧是否有足够空间展开：
+    /// 放得下用 `>` 向右，放不下才用 `<` 向左（QMenu 自动翻转语义）。
+    pub fn anchor_x(mut self, x: Pixels) -> Self {
+        self.anchor_x = Some(x);
         self
     }
 
@@ -1817,6 +1846,7 @@ impl RenderOnce for TitlebarMenu {
         let on_hover_change = self.on_hover_change.clone();
         let open_submenu = self.open_submenu;
         let submenu_left = self.submenu_left;
+        let anchor_x = self.anchor_x;
         let anchor_y = self.anchor_y;
         let size_mode = cx.dtk_theme().size_mode();
         let font_px = self.font_size.unwrap_or(MENU_FONT_SIZE);
@@ -1837,8 +1867,14 @@ impl RenderOnce for TitlebarMenu {
             self.items.iter().map(|i| (i.label.as_ref(), i.submenu)),
             |t| measure_text_width(window, t, &font_family, font_px),
         );
+        let window_w = window.bounds().size.width.as_f32();
+        let window_h = window.bounds().size.height.as_f32();
+        let panel_right = anchor_x.map(|x| x.as_f32() + width as f32);
 
         let mut column = div().flex().flex_col().py(px(MENU_PADDING_Y as f32));
+        // 展开的子菜单面板独立于滚动容器（见文件末尾组装），避免被
+        // `overflow_y_scrollbar` 的内容蒙版横向裁掉。
+        let mut submenu_overlay: Option<AnyElement> = None;
         // 当前项在面板内的顶边（分隔线也占高）：子菜单纵向翻转要用。
         let mut row_top = MENU_PADDING_Y as f32;
         for (index, item) in self.items.into_iter().enumerate() {
@@ -1858,6 +1894,24 @@ impl RenderOnce for TitlebarMenu {
             // 悬停共同决定延迟收起是否生效。
             let sub_panel_id = child_id(&id, format!("submenu-{index}"));
             let has_children = !item.children.is_empty();
+            let sub_width = if has_children {
+                menu_width_for_items_for(
+                    size_mode,
+                    item.children
+                        .iter()
+                        .map(|child| (child.label.as_ref(), child.submenu)),
+                    |t| measure_text_width(window, t, &font_family, font_px),
+                )
+            } else {
+                0.0
+            };
+            // 右侧放得下就向右展开（箭头 `>`），不够才向左（`<`）。
+            let submenu_to_left = submenu_opens_left(
+                panel_right,
+                sub_width as f32,
+                window_w,
+                submenu_left,
+            );
             let open_here = open_submenu == Some(index) && has_children;
             let hovered = read_flag(&iid, "hover", cx) && !item.disabled;
             // 子菜单展开时父项保持高亮（QMenu 行为），否则移入子菜单会“熄灯”。
@@ -1998,7 +2052,7 @@ impl RenderOnce for TitlebarMenu {
                                         point(px((ox + x) as f32), px((oy + y) as f32))
                                     };
                                     // 子菜单向左展开时箭头镜像为 <。
-                                    let mx = |x: f64| if submenu_left { 9.0 - x } else { x };
+                                    let mx = |x: f64| if submenu_to_left { 9.0 - x } else { x };
                                     let mut path = PathBuilder::stroke(px(1.2));
                                     path.move_to(at(mx(3.8), 0.5));
                                     path.line_to(at(mx(6.2), 4.5));
@@ -2011,18 +2065,14 @@ impl RenderOnce for TitlebarMenu {
                     )
                 });
 
-            // 一级子菜单：顶对齐父项；默认从面板右缘展开，submenu_left 时
-            // 从面板左缘向左展开（窗口右端菜单避免被裁切，QMenu 翻转语义）。
+            // 一级子菜单：顶对齐父项；右侧空间够用则从面板右缘向右展开，
+            // 不够才从面板左缘向左展开（QMenu 自动翻转语义）。面板挂在
+            // 外层根节点上（与滚动列同级），避免被滚动容器的内容蒙版裁切。
             if open_here {
-                let sub_width = menu_width_for_items_for(
-                    size_mode,
-                    children.iter().map(|item| (item.label.as_ref(), item.submenu)),
-                    |t| measure_text_width(window, t, &font_family, font_px),
-                );
-                let sub_x = if submenu_left {
-                    -(sub_width + MENU_ITEM_MARGIN_X)
+                let sub_x = if submenu_to_left {
+                    -(sub_width as f32)
                 } else {
-                    width - MENU_ITEM_MARGIN_X
+                    width as f32
                 };
                 // 纵向翻转（QMenu 语义）：下方空间不足时子菜单上移，保证
                 // 整个面板落在窗口内；顶边不低于 0。窗口较矮、整块放不下时
@@ -2032,59 +2082,63 @@ impl RenderOnce for TitlebarMenu {
                     children.len(),
                     children.iter().filter(|item| item.separator_before).count(),
                 ) as f32;
-                let window_h = window.bounds().size.height.as_f32();
                 let anchor = anchor_y.as_f32();
                 let mut sub_top = anchor + item_top;
                 if sub_top + sub_height > window_h {
                     sub_top = (window_h - sub_height).max(0.0);
                 }
-                let sub_offset = sub_top - anchor - item_top;
+                let sub_offset = sub_top - anchor;
                 let sub_max_height = (window_h - sub_top).max(0.0);
                 let parent_cb = on_item.clone();
                 let close_cb = on_close_submenu.clone();
                 let leaf_cb = on_hover_leaf.clone();
                 let panel_id = sub_panel_id.clone();
                 let row_id = iid.clone();
-                row = row.child(
+                let mut sub_menu = TitlebarMenu::new(sub_panel_id.clone())
+                    .items(children)
+                    .open_submenu(None)
+                    .submenu_left(submenu_to_left)
+                    .font_size(font_px)
+                    .anchor_y(px(sub_top))
+                    .max_height(px(sub_max_height))
+                    .on_item(move |sub_action, window, cx| {
+                        if let Some(cb) = &parent_cb {
+                            cb(sub_action, window, cx);
+                        }
+                    })
+                    .on_hover_leaf(move |sub_action, entered, window, cx| {
+                        if let Some(cb) = &leaf_cb {
+                            cb(sub_action, entered, window, cx);
+                        }
+                    })
+                    // 指针离开子菜单面板 → 延迟检查收起（父项
+                    // 与面板都无人悬停时回调）。
+                    .on_hover_change(move |entered, window, cx| {
+                        if entered {
+                            return;
+                        }
+                        if let Some(cb) = &close_cb {
+                            schedule_submenu_close(
+                                row_id.clone(),
+                                panel_id.clone(),
+                                cb.clone(),
+                                window,
+                                cx,
+                            );
+                        }
+                    });
+                if let Some(x) = anchor_x {
+                    sub_menu = sub_menu.anchor_x(px(x.as_f32() + sub_x));
+                }
+                submenu_overlay = Some(
                     div()
                         .absolute()
-                        .left(px(sub_x as f32))
+                        .left(px(sub_x))
                         .top(px(sub_offset))
-                        .child(
-                            TitlebarMenu::new(sub_panel_id.clone())
-                                .items(children)
-                                .open_submenu(None)
-                                .submenu_left(submenu_left)
-                                .font_size(font_px)
-                                .anchor_y(px(sub_top))
-                                .max_height(px(sub_max_height))
-                                .on_item(move |sub_action, window, cx| {
-                                    if let Some(cb) = &parent_cb {
-                                        cb(sub_action, window, cx);
-                                    }
-                                })
-                                .on_hover_leaf(move |sub_action, entered, window, cx| {
-                                    if let Some(cb) = &leaf_cb {
-                                        cb(sub_action, entered, window, cx);
-                                    }
-                                })
-                                // 指针离开子菜单面板 → 延迟检查收起（父项
-                                // 与面板都无人悬停时回调）。
-                                .on_hover_change(move |entered, window, cx| {
-                                    if entered {
-                                        return;
-                                    }
-                                    if let Some(cb) = &close_cb {
-                                        schedule_submenu_close(
-                                            row_id.clone(),
-                                            panel_id.clone(),
-                                            cb.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                }),
-                        ),
+                        .w(px(sub_width as f32))
+                        .h(px(sub_height))
+                        .child(sub_menu)
+                        .into_any_element(),
                 );
             }
 
@@ -2113,6 +2167,7 @@ impl RenderOnce for TitlebarMenu {
             // 全窗口遮罩（点击空白关闭菜单）也会收到同一次按下，在真实鼠标
             // 的按下-抬起间隔里先把菜单关掉，菜单项的 click 就丢了。
             .occlude()
+            .relative()
             .w(px(width as f32))
             .font_family(font_family)
             .rounded(px(MENU_RADIUS as f32))
@@ -2154,6 +2209,7 @@ impl RenderOnce for TitlebarMenu {
                 .absolute()
                 .inset_0(),
             )
+            .when_some(submenu_overlay, |this, overlay| this.child(overlay))
     }
 }
 
@@ -2541,6 +2597,19 @@ mod tests {
         let sepd = menu_separator_color(&dark());
         assert!((sepd.a - 0.05).abs() < 1e-9);
         assert!(sepd.r > 0.99);
+    }
+
+    #[test]
+    fn submenu_opens_right_when_space_then_left_when_short() {
+        // 右侧空间足够：即使调用方曾默认向左，也向右展开（箭头 >）。
+        assert!(!submenu_opens_left(Some(762.0), 162.0, 1100.0, true));
+        // 右侧刚好放满仍算足够。
+        assert!(!submenu_opens_left(Some(938.0), 162.0, 1100.0, true));
+        // 右侧差 1px 放不下才向左（箭头 <）。
+        assert!(submenu_opens_left(Some(939.0), 162.0, 1100.0, false));
+        // 未提供面板位置：沿用调用方的固定方向兜底。
+        assert!(submenu_opens_left(None, 162.0, 1100.0, true));
+        assert!(!submenu_opens_left(None, 162.0, 1100.0, false));
     }
 
     #[test]
