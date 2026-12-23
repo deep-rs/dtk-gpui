@@ -1,19 +1,17 @@
 //! gallery 主窗口壳。
 //!
-//! 直接复用 widgets 库里的 DMainWindow 实现（`WindowFrame` + `Titlebar` +
-//! `TitlebarMenu`），不再自己拼 gpui-kit 的 TitleBar。主题切换、关于、退出
-//! 都收进标题栏菜单；侧边栏是 gallery 的页面导航。
+//! 直接复用库里的 DTK 窗口壳与跨进程 Dock 机制：`dock::DockWindow`（内部组合
+//! `widgets::WindowFrame` + `Titlebar` + `DockHost` 布局/预览/缝/菜单迁移）。
+//! 主题切换、关于、退出放进标题栏菜单模型（`dock::MenuItem`），吸附到其他窗口
+//! 后菜单按钮自动迁移到宿主标题栏。
 
 use crate::app::{Gallery, ThemeMode};
 use crate::capture::WIN_TITLE;
 use crate::pages::{self, build_placeholder_page, EXTRA_PAGES, PAGES};
 use crate::prelude::*;
-use theme::font::DtkThemeFontExt;
 use gpui_kit::div;
 
-/// T35 字重标定：gpui（swash）无 hinting+gamma，Regular 笔画比 Qt 细一档；
-/// 系统补装 Noto Sans CJK SC Medium（fonts-noto-cjk-extra）后全局 500 对齐 Qt
-/// 观感（Bold 过冲，见 /tmp 标定对比）。DTK_T35_WEIGHT=normal|bold 可覆盖。
+/// T35 字重标定（沿用旧壳）：Noto Sans CJK SC Medium 500 对齐 Qt 观感。
 fn t35_weight() -> gpui_kit::FontWeight {
     match std::env::var("DTK_T35_WEIGHT").as_deref() {
         Ok("normal") => gpui_kit::FontWeight::NORMAL,
@@ -29,34 +27,81 @@ const ACTION_SYSTEM: usize = 12;
 const ACTION_MOTION: usize = 13;
 const ACTION_ABOUT: usize = 20;
 const ACTION_QUIT: usize = 21;
-/// 「主题」在顶级菜单中的下标（唯一带子菜单的项）。
-const SUBMENU_THEME: usize = 0;
 
-/// 标题栏菜单（DTK 应用惯例）：主题 >（浅色 / 深色 / ✓跟随系统）、
-/// ✓动效、关于、退出。
-fn shell_menu_items(mode: ThemeMode, motion_enabled: bool) -> Vec<TitlebarMenuItem> {
+/// 标题栏菜单模型（DTK 应用惯例）：主题 >（浅色 / 深色 / ✓跟随系统）、
+/// ✓动效、关于、退出。串行化为 `dock::MenuItem` 随窗口元数据广播，吸附后由
+/// 宿主标题栏渲染并把动作经 IPC 回传本进程执行。
+fn shell_menu_model(mode: ThemeMode, motion_enabled: bool) -> Vec<dock::MenuItem> {
     vec![
-        TitlebarMenuItem::new("主题").children(vec![
-            TitlebarMenuItem::new("浅色")
+        dock::MenuItem::new("主题").children(vec![
+            dock::MenuItem::new("浅色")
                 .action(ACTION_LIGHT)
                 .checked(mode == ThemeMode::Light),
-            TitlebarMenuItem::new("深色")
+            dock::MenuItem::new("深色")
                 .action(ACTION_DARK)
                 .checked(mode == ThemeMode::Dark),
-            TitlebarMenuItem::new("跟随系统")
+            dock::MenuItem::new("跟随系统")
                 .action(ACTION_SYSTEM)
                 .checked(mode == ThemeMode::System),
         ]),
-        TitlebarMenuItem::new("动效")
+        dock::MenuItem::new("动效")
             .action(ACTION_MOTION)
             .checked(motion_enabled),
-        TitlebarMenuItem::new("关于")
+        dock::MenuItem::new("关于")
             .separator_before()
             .action(ACTION_ABOUT),
-        TitlebarMenuItem::new("退出")
+        dock::MenuItem::new("退出")
             .separator_before()
             .action(ACTION_QUIT),
     ]
+}
+
+/// Dock 菜单动作处理（宿主标题栏点击本窗口菜单、或本窗口吸附后被宿主
+/// 点击后经 IPC 回传都在这里执行）。
+pub(crate) fn handle_dock_menu_action(
+    weak: gpui_kit::WeakEntity<Gallery>,
+    action: usize,
+    cx: &mut gpui_kit::App,
+) {
+    if action == ACTION_QUIT {
+        cx.quit();
+        return;
+    }
+    let _ = weak.update(cx, |g, cx| {
+        let dock = g.window_dock.clone();
+        let sync_theme = |mode: ThemeMode, cx: &mut gpui_kit::Context<Gallery>| {
+            let dock = dock.clone();
+            let name = mode.name();
+            // 菜单 handler 由 DockController 更新栈内触发，不能重入 update 同一个
+            // controller；延迟到本帧末尾再广播主题同步。
+            cx.defer(move |cx| {
+                dock.update(cx, |d, cx| d.sync_theme(name, cx));
+            });
+        };
+        match action {
+            ACTION_LIGHT => {
+                g.apply_theme_mode(ThemeMode::Light, cx);
+                sync_theme(ThemeMode::Light, cx);
+            }
+            ACTION_DARK => {
+                g.apply_theme_mode(ThemeMode::Dark, cx);
+                sync_theme(ThemeMode::Dark, cx);
+            }
+            ACTION_SYSTEM => {
+                g.apply_theme_mode(ThemeMode::System, cx);
+                sync_theme(ThemeMode::System, cx);
+            }
+            ACTION_MOTION => {
+                let on = !g.motion_enabled;
+                g.set_motion_enabled(on, cx);
+            }
+            ACTION_ABOUT => {
+                g.about_modal = true;
+                cx.notify();
+            }
+            _ => cx.notify(),
+        }
+    });
 }
 
 impl Render for Gallery {
@@ -64,11 +109,6 @@ impl Render for Gallery {
         let p = cx.dtk_palette().clone();
         let dark = cx.dtk_is_dark();
         self.dark = dark;
-        let size_mode = cx.dtk_theme().size_mode();
-        let tb_h = titlebar_height_for(size_mode);
-        // 最大化判定走库里的统一入口（状态位 + 几何兜底），窗口按钮的
-        // 最大化/还原字形与 WindowFrame 的方角/圆角保持一致。
-        let maximized = widgets::window_is_screen_filled(window, cx);
 
         // ---- 侧边导航：DTK 列表选中条（Highlight 圆角底 + HighlightedText）
         let sidebar_visible = self.sidebar_visible;
@@ -163,15 +203,15 @@ impl Render for Gallery {
                     .child(page),
             );
 
-        // ---- 标题栏（widgets::Titlebar：DTitlebar 50/40 + 窗口三键）
+        // ---- 标题栏回调（菜单/菜单按钮由 dock::DockWindow 管理与迁移）
         let sidebar_toggle_handle = self.handle.clone();
-        let menu_handle = self.handle.clone();
-        let titlebar = Titlebar::new("gallery-titlebar")
+        let menu = shell_menu_model(self.theme_mode, self.motion_enabled);
+        let mut dock_window = dock::DockWindow::new("gallery-window", &self.window_dock)
             .icon(DtkIcon::from_theme("preferences-system").size(px(
-                widgets::titlebar_icon_size_for(size_mode) as f32,
+                widgets::titlebar_icon_size_for(cx.dtk_theme().size_mode()) as f32,
             )))
             .title(WIN_TITLE)
-            .sidebar_toggle(true)
+            .sidebar_toggle(sidebar_visible)
             .on_sidebar_toggle(move |_, cx| {
                 let _ = sidebar_toggle_handle.update(cx, |g, cx| {
                     g.sidebar_visible = !g.sidebar_visible;
@@ -179,154 +219,14 @@ impl Render for Gallery {
                 });
             })
             .buttons(default_window_buttons(true))
-            .maximized(maximized)
-            .separator_visible(true)
+            .font_weight(t35_weight())
+            .menu(menu)
             .sidebar_strip(sidebar_visible.then_some(200.0))
-            .on_menu(move |_, cx| {
-                let _ = menu_handle.update(cx, |g, cx| {
-                    if !g.menu_open {
-                        // 上次关闭时指针停在菜单项上会留下 hover 标志，先清掉。
-                        let id: gpui_kit::ElementId = "gallery-titlebar-menu".into();
-                        widgets::TitlebarMenu::reset_hover_flags(
-                            &id,
-                            &shell_menu_items(g.theme_mode, g.motion_enabled),
-                            cx,
-                        );
-                    }
-                    g.menu_open = !g.menu_open;
-                    g.menu_submenu = None;
-                    cx.notify();
-                });
-            })
             .on_min(|window, _| window.minimize_window())
             .on_max(|window, _| window.zoom_window())
             .on_close(|window, _| window.remove_window())
-            .on_double_click(|window, _| window.zoom_window());
-
-        let mut root = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(p.window().to_hsla())
-            .text_color(p.text().to_hsla())
-            .font_family(cx.dtk_font().effective_family())
-            .font_weight(t35_weight())
-            .child(titlebar)
-            .child(body);
-
-        // ---- 标题栏菜单：主题 >（浅色/深色/跟随系统）/ 关于 / 退出
-        if self.menu_open {
-            let items = shell_menu_items(self.theme_mode, self.motion_enabled);
-            // TitlebarMenu 自己量宽；锚点 = 菜单钮左下角（右区宽 − 菜单宽）。
-            let menu_width = widgets::menu_width_for_items_for(
-                size_mode,
-                items.iter().map(|item| (item.label().as_ref(), item.is_submenu())),
-                |text| {
-                    widgets::measure_text_width(
-                        window,
-                        text,
-                        &cx.dtk_font().effective_family(),
-                        widgets::MENU_FONT_SIZE,
-                    )
-                },
-            );
-            let right_width = widgets::titlebar_right_width(
-                default_window_buttons(true).len(),
-                widgets::window_button_size_for(size_mode),
-                0.0,
-            );
-
-            let dismiss_handle = self.handle.clone();
-            root = root
-                .child(
-                    // 点击空白处收起菜单（Qt popup 抓取鼠标的等价物）
-                    div()
-                        .id("gallery-menu-dismiss")
-                        .absolute()
-                        .inset_0()
-                        .on_click(move |_, _, cx| {
-                            let _ = dismiss_handle.update(cx, |g, cx| {
-                                g.menu_open = false;
-                                g.menu_submenu = None;
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(gpui_kit::deferred(
-                    div()
-                        .absolute()
-                        // QMenu::popup(optionButton.bottomLeft)：y = 标题栏底 − 1。
-                        .top(px((tb_h - 1.0) as f32))
-                        .right(px((right_width - menu_width) as f32))
-                        .child(
-                            TitlebarMenu::new("gallery-titlebar-menu")
-                                .items(items)
-                                .open_submenu(self.menu_submenu)
-                                // 菜单钮在窗口右端：子菜单向左展开，避免出界。
-                                .submenu_left(true)
-                                .on_hover_item({
-                                    let handle = self.handle.clone();
-                                    move |index, _, cx| {
-                                        // 悬停「主题」展开二级菜单；其余顶级项收起。
-                                        let next =
-                                            (index == SUBMENU_THEME).then_some(SUBMENU_THEME);
-                                        let _ = handle.update(cx, |g, cx| {
-                                            if g.menu_submenu != next {
-                                                g.menu_submenu = next;
-                                                cx.notify();
-                                            }
-                                        });
-                                    }
-                                })
-                                // 指针离开「主题」与二级菜单 200ms 后自动收回
-                                //（移入二级菜单时父项 leave 已被面板悬停抵消）。
-                                .on_close_submenu({
-                                    let handle = self.handle.clone();
-                                    move |_, cx| {
-                                        let _ = handle.update(cx, |g, cx| {
-                                            if g.menu_submenu.take().is_some() {
-                                                cx.notify();
-                                            }
-                                        });
-                                    }
-                                })
-                                .on_item({
-                                    let handle = self.handle.clone();
-                                    move |action, _, cx| {
-                                        if action == ACTION_QUIT {
-                                            cx.quit();
-                                            return;
-                                        }
-                                        let _ = handle.update(cx, |g, cx| {
-                                            g.menu_open = false;
-                                            g.menu_submenu = None;
-                                            match action {
-                                                ACTION_LIGHT => {
-                                                    g.apply_theme_mode(ThemeMode::Light, cx)
-                                                }
-                                                ACTION_DARK => {
-                                                    g.apply_theme_mode(ThemeMode::Dark, cx)
-                                                }
-                                                ACTION_SYSTEM => {
-                                                    g.apply_theme_mode(ThemeMode::System, cx)
-                                                }
-                                                ACTION_MOTION => {
-                                                    let on = !g.motion_enabled;
-                                                    g.set_motion_enabled(on, cx);
-                                                }
-                                                ACTION_ABOUT => {
-                                                    g.about_modal = true;
-                                                    cx.notify();
-                                                }
-                                                _ => cx.notify(),
-                                            }
-                                        });
-                                    }
-                                }),
-                        ),
-                ));
-        }
+            .on_double_click(|window, _| window.zoom_window())
+            .content(body);
 
         // ---- 关于弹窗（菜单「关于」）：DAboutDialog 居中 + 半透明遮罩
         if self.about_modal {
@@ -349,7 +249,7 @@ impl Render for Gallery {
                         cx.notify();
                     });
                 });
-            root = root.child(gpui_kit::deferred(
+            dock_window = dock_window.overlays(gpui_kit::deferred(
                 div()
                     .id("gallery-about-overlay")
                     .absolute()
@@ -362,7 +262,7 @@ impl Render for Gallery {
             ));
         }
 
-        WindowFrame::new("gallery-window", root).top_level()
+        dock_window.into_any_element()
     }
 }
 

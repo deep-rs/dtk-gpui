@@ -15,6 +15,7 @@ mod assets;
 #[cfg(feature = "webview")]
 mod bitfun_host;
 mod capture;
+mod desktop;
 mod lcd_raster;
 mod pages;
 mod prelude;
@@ -66,6 +67,12 @@ struct Cli {
     system_icons: bool,
     /// 关闭全部 UI 动效（等价标题栏菜单「动效」取消勾选；静态终态渲染）。
     no_motion: bool,
+    /// 桌面场景：打开可编辑槽位的桌面宿主窗口（配合 --widget 使用）。
+    desktop: bool,
+    /// 小组件场景：打开指定名称的小组件窗口（clock / todo / weather）。
+    widget: Option<String>,
+    /// 应用自定义磁吸距离（逻辑像素；覆盖默认 60px）。
+    snap_distance: Option<f64>,
 }
 
 fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, String> {
@@ -95,9 +102,21 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, String> {
             "--smoke" => c.smoke = true,
             "--system-icons" => c.system_icons = true,
             "--no-motion" => c.no_motion = true,
+            "--desktop" => c.desktop = true,
+            "--widget" => c.widget = Some(it.next().ok_or("--widget 需要名称参数")?),
+            "--snap-distance" => {
+                let v: f64 = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--snap-distance 需要数值参数")?;
+                if !v.is_finite() || v < 0.0 || v > 2000.0 {
+                    return Err(format!("--snap-distance 非法值 {v}（需 0 ≤ px ≤ 2000）"));
+                }
+                c.snap_distance = Some(v);
+            }
             other => {
                 return Err(format!(
-                    "未知参数 {other}（--page <Name> / --dark / --system / --compact / --scale <dpr> / --locale <l> / --system-icons / --no-motion / --smoke / --screenshot <path>）"
+                    "未知参数 {other}（--page <Name> / --desktop / --widget <name> / --snap-distance <px> / --dark / --system / --compact / --scale <dpr> / --locale <l> / --system-icons / --no-motion / --smoke / --screenshot <path>）"
                 ))
             }
         }
@@ -124,6 +143,9 @@ fn main() {
         smoke,
         system_icons,
         no_motion,
+        desktop,
+        widget,
+        snap_distance,
     } = cli;
     if screenshot.is_some() {
         SCREENSHOT_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -201,13 +223,13 @@ fn main() {
             widgets::i18n::set_locale(&locale);
             DtkIconState::init(cx);
 
-            let options = WindowOptions {
+            let make_options = |title: String, w: f32, h: f32| WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Default::default(),
-                    size: size(px(1000.), px(760.)),
+                    size: size(px(w), px(h)),
                 })),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::from(WIN_TITLE)),
+                    title: Some(SharedString::from(title)),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),
@@ -226,12 +248,30 @@ fn main() {
             // 边框/阴影）——对 DTK 窗口壳是多余的一层，四角会与
             // `widgets::WindowFrame` 的 12px 圆角叠成两道弧线（"叠加了多层"）。
             // DTK 的 DMainWindow 本身就是顶层壳，WindowFrame 直接作为根视图。
+            let widget_name = widget.clone();
             cx.spawn(async move |cx| {
-                cx.open_window(options, move |window, cx| {
-                    cx.new(|cx| Gallery::new(selected, theme_mode, window, cx))
-                })
-                .await
-                .expect("failed to open gallery window");
+                if desktop {
+                    let options = make_options(format!("{WIN_TITLE} — DTK 桌面"), 1280.0, 820.0);
+                    cx.open_window(options, move |window, cx| {
+                        cx.new(|cx| desktop::DesktopHost::new(window, cx))
+                    })
+                    .await
+                    .expect("failed to open desktop window");
+                } else if let Some(name) = widget_name {
+                    let options = make_options(format!("小组件 · {name}"), 320.0, 220.0);
+                    cx.open_window(options, move |window, cx| {
+                        cx.new(|cx| desktop::WidgetApp::new(name, snap_distance, window, cx))
+                    })
+                    .await
+                    .expect("failed to open widget window");
+                } else {
+                    let options = make_options(WIN_TITLE.to_string(), 1000.0, 760.0);
+                    cx.open_window(options, move |window, cx| {
+                        cx.new(|cx| Gallery::new(selected, theme_mode, window, cx))
+                    })
+                    .await
+                    .expect("failed to open gallery window");
+                }
             })
             .detach();
 
@@ -305,10 +345,16 @@ mod cli_tests {
         let c = parse_cli(args(&[
             "--page", "Slider", "--dark", "--system", "--compact", "--scale", "1.5",
             "--locale", "en", "--system-icons", "--smoke",
-            "--screenshot", "/tmp/x.png",
+            "--screenshot", "/tmp/x.png", "--snap-distance", "80",
         ]))
         .unwrap();
         assert!(c.dark && c.system && c.compact && c.smoke && c.system_icons);
+        assert_eq!(c.snap_distance, Some(80.0));
+        let d = parse_cli(args(&["--desktop", "--widget", "clock", "--snap-distance", "120"]))
+            .unwrap();
+        assert!(d.desktop);
+        assert_eq!(d.widget.as_deref(), Some("clock"));
+        assert_eq!(d.snap_distance, Some(120.0));
         assert_eq!(c.page.as_deref(), Some("Slider"));
         assert_eq!(c.scale, Some(1.5));
         assert_eq!(c.locale.as_deref(), Some("en"));
@@ -324,6 +370,9 @@ mod cli_tests {
         assert!(parse_cli(args(&["--scale", "0"])).is_err());
         assert!(parse_cli(args(&["--scale", "-2"])).is_err());
         assert!(parse_cli(args(&["--scale", "99"])).is_err());
+        assert!(parse_cli(args(&["--widget"])).is_err());
+        assert!(parse_cli(args(&["--snap-distance", "abc"])).is_err());
+        assert!(parse_cli(args(&["--snap-distance", "-1"])).is_err());
         assert_eq!(parse_cli(args(&["--scale", "8"])).unwrap().scale, Some(8.0));
     }
 }

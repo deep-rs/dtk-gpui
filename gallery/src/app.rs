@@ -17,6 +17,23 @@ pub(crate) enum ThemeMode {
 }
 
 impl ThemeMode {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+            ThemeMode::System => "system",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(ThemeMode::Light),
+            "dark" => Some(ThemeMode::Dark),
+            "system" => Some(ThemeMode::System),
+            _ => None,
+        }
+    }
+
     pub(crate) fn color_type(self) -> ColorType {
         match self {
             ThemeMode::Light => ColorType::Light,
@@ -145,6 +162,8 @@ pub(crate) struct Gallery {
     pub(crate) lyrics_position: i64,
     // Dock（T38/A15）：三面板停靠演示。
     pub(crate) dock: gpui_kit::Entity<widgets::DockState>,
+    /// 跨进程窗口磁吸：本窗口的 DockController（host + guest 状态）。
+    pub(crate) window_dock: gpui_kit::Entity<dock::DockController>,
     // 取色器族（T22/B4）：对话框/内嵌/按钮三实例。
     pub(crate) cp_dialog: gpui_kit::Entity<widgets::ColorPickerState>,
     pub(crate) cp_inline: gpui_kit::Entity<widgets::ColorPickerState>,
@@ -1067,6 +1086,27 @@ impl Gallery {
             });
         }
         cx.observe(&infobar_host, |_, _, cx| cx.notify()).detach();
+        // 跨进程窗口磁吸（T8）：DockWindow 标准壳 + 标题栏菜单模型迁移。
+        let window_dock = cx.new(|cx| dock::DockController::new(window, cx));
+        cx.observe(&window_dock, |_, _, cx| cx.notify()).detach();
+        window_dock.update(cx, |d, cx| {
+            d.set_kind("gallery", cx);
+            d.set_min_size(420.0, 300.0, cx);
+        });
+        let dock_menu_weak = cx.entity().downgrade();
+        let theme_weak = cx.entity().downgrade();
+        window_dock.update(cx, |d, cx| {
+            d.set_menu_handler(move |action, cx| {
+                crate::shell::handle_dock_menu_action(dock_menu_weak.clone(), action, cx);
+            });
+            d.set_theme_handler(move |theme, cx| {
+                if let Some(mode) = ThemeMode::from_name(theme) {
+                    let _ = theme_weak.update(cx, |g, cx| g.apply_theme_mode(mode, cx));
+                }
+            });
+            // 记录初始主题：后续吸附进来的客人会在 DockAccept 时补发同步。
+            d.sync_theme(theme_mode.name(), cx);
+        });
         let gallery = Self {
             selected,
             handle: cx.entity().downgrade(),
@@ -1265,6 +1305,7 @@ impl Gallery {
             lyrics_playing: false,
             lyrics_position: 0,
             dock,
+            window_dock,
             ib_info,
             ib_success,
             ib_warning,
