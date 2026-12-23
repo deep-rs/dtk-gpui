@@ -38,23 +38,26 @@ else
 fi
 
 echo "[gate-platform] 3/6 平台专属依赖 cfg 门控"
-for dep in x11rb raw-window-handle; do
-  bad_hits=""
-  while IFS= read -r ln; do
-    [[ -z "$ln" ]] && continue
-    line_no="${ln%%:*}"
-    # 该行所属段头：向上最后一个 [ 开头的段
-    section="$(head -n "$line_no" widgets/Cargo.toml | grep '^\[' | tail -1)"
-    case "$section" in
-      *'cfg(target_os = "linux")'*) ;;
-      *) bad_hits="$bad_hits L$line_no" ;;
-    esac
-  done < <(grep -n "^${dep} *=" widgets/Cargo.toml 2>/dev/null)
-  if [[ -z "$bad_hits" ]]; then
-    ok "$dep 仅出现在 cfg(target_os = \"linux\") 段"
-  else
-    bad "$dep 泄漏到非 linux 门控段:$bad_hits"
-  fi
+for manifest in widgets/Cargo.toml dock/Cargo.toml; do
+  [[ -f "$manifest" ]] || continue
+  for dep in x11rb raw-window-handle; do
+    bad_hits=""
+    while IFS= read -r ln; do
+      [[ -z "$ln" ]] && continue
+      line_no="${ln%%:*}"
+      # 该行所属段头：向上最后一个 [ 开头的段
+      section="$(head -n "$line_no" "$manifest" | grep '^\[' | tail -1)"
+      case "$section" in
+        *'cfg(target_os = "linux")'*) ;;
+        *) bad_hits="$bad_hits L$line_no" ;;
+      esac
+    done < <(grep -n "^${dep} *=" "$manifest" 2>/dev/null)
+    if [[ -z "$bad_hits" ]]; then
+      ok "$manifest: $dep 仅出现在 cfg(target_os = \"linux\") 段"
+    else
+      bad "$manifest: $dep 泄漏到非 linux 门控段:$bad_hits"
+    fi
+  done
 done
 
 echo "[gate-platform] 4/6 库代码不直接读 \$HOME"
@@ -69,7 +72,7 @@ echo "[gate-platform] 5/6 webview 系统依赖隔离（M6/T5）"
 # 泄漏到 widgets/theme/icons/根 facade 即默认构建拉起 WebKitGTK 依赖图。
 for dep in gtk gdkx11 webkit2gtk; do
   leaks=""
-  for f in widgets/Cargo.toml theme/Cargo.toml icons/Cargo.toml Cargo.toml; do
+  for f in widgets/Cargo.toml theme/Cargo.toml icons/Cargo.toml dock/Cargo.toml Cargo.toml; do
     if grep -q "^${dep}" "$f" 2>/dev/null; then
       leaks="$leaks $f"
     fi
