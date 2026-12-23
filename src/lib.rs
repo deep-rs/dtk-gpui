@@ -9,6 +9,8 @@
 //! - [`tray`]（feature `tray`，默认关）：桌面托盘图标（Linux StatusNotifierItem）。
 //! - [`webview`]（feature `webview`，默认关）：web 承载层（DtkWebView +
 //!   DTK 桥），原生视图不走 GPUI 渲染管线。
+//! - [`dock`]（feature `dock`，默认关）：跨进程窗口磁吸整合（抽象 Dock 框架 +
+//!   Linux X11 后端；见 `docs/dock.md`）。
 //!
 //! 行为层继承 gpui-kit（不 fork），外观层 DTK 化；验收基准是 gallery 与
 //! Qt `collections` 示例的逐页截图对照。
@@ -20,3 +22,5 @@ pub use widgets;
 pub use tray;
 #[cfg(feature = "webview")]
 pub use webview;
+#[cfg(feature = "dock")]
+pub use dock;

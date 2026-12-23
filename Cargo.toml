@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["theme", "icons", "widgets", "gallery", "webview", "tray"]
+members = ["theme", "icons", "widgets", "gallery", "webview", "tray", "dock"]
 
 [workspace.package]
 version = "0.2.2"
@@ -30,7 +30,9 @@ theme = { path = "theme" }
 widgets = { path = "widgets" }
 webview = { path = "webview", optional = true }
 tray = { path = "tray", optional = true }
+dock = { path = "dock", optional = true }
 
 [features]
 webview = ["dep:webview"]
 tray = ["dep:tray"]
+dock = ["dep:dock"]
