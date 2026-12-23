@@ -1950,12 +1950,15 @@ impl RenderOnce for TitlebarMenu {
                         move |entered: &bool, window: &mut Window, cx: &mut App| {
                             set_flag(&id, "hover", *entered, window, cx);
                             if *entered {
-                                if has_children {
-                                    if let Some(cb) = &hover_cb {
-                                        cb(index, window, cx);
+                                // 悬停任意顶级项都要回调：叶子项也要让调用方
+                                // 收起其他项已展开的子菜单（QMenu 行为）。
+                                if let Some(cb) = &hover_cb {
+                                    cb(index, window, cx);
+                                }
+                                if !has_children {
+                                    if let Some(cb) = &leaf_cb {
+                                        cb(action, true, window, cx);
                                     }
-                                } else if let Some(cb) = &leaf_cb {
-                                    cb(action, true, window, cx);
                                 }
                             } else {
                                 if has_children && open_here {
